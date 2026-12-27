@@ -1,6 +1,7 @@
 // Выстрел, дым, перья, пыль, крошки, пух в воздухе.
 import * as THREE from 'three';
 import { mat4 } from './kit.js';
+import { LITE } from '../assets.js';
 
 const soft = (f) => { const n = 128, d = new Uint8Array(n * n * 4); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const u = (x + 0.5) / n * 2 - 1, v = (y + 0.5) / n * 2 - 1, i = (y * n + x) * 4; d[i] = d[i + 1] = d[i + 2] = 255; d[i + 3] = 255 * Math.max(0, Math.min(1, f(Math.hypot(u, v), Math.atan2(v, u)))); } const t = new THREE.DataTexture(d, n, n); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
 
@@ -11,16 +12,16 @@ export class FX {
     const flash = soft((r, a) => (1 - r) ** 2.2 * (0.35 + 1.4 * Math.abs(Math.cos(a * 2.5)) ** 7) + (1 - r * 2.4 > 0 ? (1 - r * 2.4) ** 1.4 : 0));
     this.pool = Array.from({ length: 36 }, () => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smoke, transparent: true, depthWrite: false, opacity: 0 })); s.visible = false; scene.add(s); return s; });
     this.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flash, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: new THREE.Color(9, 5.2, 2.2) })); this.flash.visible = false; scene.add(this.flash);
-    this.light = new THREE.PointLight(0xffa64d, 0, 5, 2); scene.add(this.light); this.ft = 0;
+    this.light = new THREE.PointLight(0xffa64d, 0, 5, 2); if (!LITE.on) scene.add(this.light); this.ft = 0;
     // перья
     const fg = new THREE.PlaneGeometry(1, 0.34, 6, 2).rotateX(-Math.PI / 2), p = fg.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i) + 0.5, k = Math.sqrt(Math.max(0.02, Math.sin(Math.PI * Math.min(0.98, x * 0.9 + 0.06)))); p.setZ(i, p.getZ(i) * k); p.setY(i, 0.22 * (x - 0.4) ** 2 - Math.abs(p.getZ(i)) * 0.3); } fg.computeVertexNormals();
-    this.N = 420; this.fm = new THREE.InstancedMesh(fg, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.75 }), this.N); this.fm.frustumCulled = false; this.fm.castShadow = true; scene.add(this.fm);
+    this.N = LITE.on ? 220 : 420; this.fm = new THREE.InstancedMesh(fg, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.75 }), this.N); this.fm.frustumCulled = false; this.fm.castShadow = !LITE.on; scene.add(this.fm);
     this.f = []; this.fi = 0; const hide = mat4(0, -50, 0, 0, 0, 0, 0.001); for (let i = 0; i < this.N; i++) { this.f.push({ on: false, r: 0, q: [0, 0, 0] }); this.fm.setMatrixAt(i, hide); this.fm.setColorAt(i, new THREE.Color(0.6, 0.62, 0.66)); }
     for (let i = 0; i < 60; i++) { const x = (Math.random() * 2 - 1) * 10, z = (Math.random() * 2 - 1) * 6.6; this.feather(x, groundAt(x, z, 1) + 0.02, z, 0, 0, 0, 1e9); }
     // крошки
-    this.cm = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }), 260); this.cm.castShadow = true; this.cm.receiveShadow = true; this.cm.count = 0; this.cm.frustumCulled = false; scene.add(this.cm); this.piles = [];
+    this.cm = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }), 260); this.cm.castShadow = !LITE.on; this.cm.receiveShadow = true; this.cm.count = 0; this.cm.frustumCulled = false; scene.add(this.cm); this.piles = [];
     // пух и пыль в контровом свете
-    const n = 240, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set([(Math.random() * 2 - 1) * 12, Math.random() * 5, (Math.random() * 2 - 1) * 8], i * 3); const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(a, 3));
+    const n = LITE.on ? 90 : 240, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set([(Math.random() * 2 - 1) * 12, Math.random() * 5, (Math.random() * 2 - 1) * 8], i * 3); const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(a, 3));
     this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ map: soft((r) => (1 - r) ** 2), size: 0.016, transparent: true, depthWrite: false, opacity: 0.35, color: 0xffd9a8 })); scene.add(this.dust);
   }
   puff(x, y, z, vx, vy, vz, size, life, color, op) { const s = this.pool.find((q) => !q.visible) || this.pool[0]; s.visible = true; s.position.set(x, y, z); s.material.color.set(color); s.material.rotation = Math.random() * 6; s.userData = { vx, vy, vz, size, life, t: 0, op, r: Math.random() - 0.5 }; }

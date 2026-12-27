@@ -63,7 +63,8 @@ export class Flock {
     this.group = new THREE.Group();
     this.rigs = Array.from({ length: max }, (_, i) => new Rig(i + 1));
     const mat = pigeonMaterial(tex, this.bones), dep = depthMaterial(this.bones, false);
-    this.lods = [0, 1].map((l) => this.layer(buildPigeon(l), mat, dep));
+    this.lods = [0, 1, 2].map((l) => { const y = this.layer(buildPigeon(l), mat, dep); y.m.castShadow = false; return y; });
+    this.shadow(this.lods[2].g, dep);
     const gm = pistol.material; gm.defines = { ...gm.defines, RIGID: '' };
     gm.onBeforeCompile = (sh) => patchVertex(sh, this.bones); gm.customProgramCacheKey = () => 'pg-gun';
     this.guns = this.layer(pistol.geometry, gm, depthMaterial(this.bones, true));
@@ -74,16 +75,24 @@ export class Flock {
     const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.customDepthMaterial = dep;
     this.group.add(m); return { m, g, row };
   }
+  /** Тень рисует отдельный грубый меш: в основном проходе у него ноль инстансов. */
+  shadow(geo, dep) {
+    const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; for (const k in geo.attributes) if (k !== 'iRow') g.setAttribute(k, geo.attributes[k]);
+    const row = new THREE.InstancedBufferAttribute(new Float32Array(this.max), 1); row.setUsage(THREE.DynamicDrawUsage); g.setAttribute('iRow', row); g.instanceCount = 0;
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial()); m.frustumCulled = false; m.castShadow = true; m.customDepthMaterial = dep; this.cast = { row, n: 0 };
+    m.onBeforeShadow = () => { g.instanceCount = this.cast.n; }; m.onAfterShadow = () => { g.instanceCount = 0; }; this.group.add(m);
+  }
   /** states: массив состояний (null — не рисовать), cam: позиция камеры */
   update(states, dt, cam, lodDist = 3.2) {
-    const n = [0, 0], L = this.lods; let guns = 0;
+    const n = [0, 0, 0], L = this.lods, C = this.cast; let guns = 0; C.n = 0;
     for (let i = 0; i < states.length && i < this.max; i++) {
       const s = states[i]; if (!s || s.hide) continue;
       this.rigs[i].update(s, dt, this.data, i * FLOATS);
-      const l = Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z) > lodDist ? 1 : 0;
+      const d = Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z), l = d > lodDist * 2.6 ? 2 : d > lodDist ? 1 : 0; C.row.array[C.n++] = i;
       L[l].row.array[n[l]++] = i; if (s.gun > 0.04) this.guns.row.array[guns++] = i;
     }
-    for (let l = 0; l < 2; l++) { L[l].g.instanceCount = n[l]; L[l].m.visible = n[l] > 0; L[l].row.needsUpdate = true; }
+    C.row.needsUpdate = true;
+    for (let l = 0; l < 3; l++) { L[l].g.instanceCount = n[l]; L[l].m.visible = n[l] > 0; L[l].row.needsUpdate = true; }
     this.guns.g.instanceCount = guns; this.guns.m.visible = guns > 0; this.guns.row.needsUpdate = true;
     this.tex.needsUpdate = true;
   }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { pbr, model } from '../assets.js';
+import { pbr, model, LITE } from '../assets.js';
 import { Batch, bevelBox, lathe, mat4, instances, pbrMaterial, worldUV, rng } from './kit.js';
 import { ROOF, BULKHEAD, TOWER, SKYLIGHT, CHIMNEY, FIREWALL, RTU, DUCTS, DUCT_W, DUCT_H, DUCT_L, MUSHROOMS, STACKS, PROPS, COLLIDERS, groundAt, inside } from '../../shared/world.js';
 
@@ -11,16 +11,30 @@ const rod = (a, b, r, s = 8) => {
   g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())); const c = A.add(B).multiplyScalar(0.5); g.translate(c.x, c.y, c.z); return g;
 };
 
+/** Бесшовный фрактальный шум считаем один раз на процессоре: в шейдере это одна выборка вместо двадцати. */
+function noiseTexture(n = 512, period = 16) {
+  const out = new Uint16Array(n * n), r = rng(77), acc = new Float32Array(n * n); let amp = 0.5;
+  for (let o = 0; o < 5; o++, amp *= 0.5) {
+    const p = period << o, L = Float32Array.from({ length: p * p }, r);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const u = (x / n) * p, v = (y / n) * p, i = u | 0, j = v | 0, a = u - i, b = v - j, fx = a * a * (3 - 2 * a), fy = b * b * (3 - 2 * b), i1 = (i + 1) % p, j1 = (j + 1) % p;
+      acc[y * n + x] += amp * ((L[j * p + i] * (1 - fx) + L[j * p + i1] * fx) * (1 - fy) + (L[j1 * p + i] * (1 - fx) + L[j1 * p + i1] * fx) * fy);
+    }
+  }
+  for (let i = 0; i < acc.length; i++) out[i] = THREE.DataUtils.toHalfFloat(acc[i]);
+  const t = new THREE.DataTexture(out, n, n, THREE.RedFormat, THREE.HalfFloatType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+}
 function roofMaterial(bit, grav) {
+  const nz = { value: noiseTexture() };
   const m = pbrMaterial(bit, { envMapIntensity: 1 });
   m.onBeforeCompile = (s) => {
-    s.uniforms.gMap = { value: grav.map }; s.uniforms.gNor = { value: grav.normalMap }; s.uniforms.gArm = { value: grav.arm };
+    s.uniforms.nz = nz; s.uniforms.gMap = { value: grav.map }; s.uniforms.gNor = { value: grav.normalMap }; s.uniforms.gArm = { value: grav.arm };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vW = position;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', /* glsl */`#include <common>
-      varying vec3 vW; uniform sampler2D gMap, gNor, gArm;
+      varying vec3 vW; uniform sampler2D gMap, gNor, gArm, nz;
       float h2(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h2(i), h2(i+vec2(1,0)), f.x), mix(h2(i+vec2(0,1)), h2(i+vec2(1,1)), f.x), f.y); }
-      float fbm(vec2 p){ float a = .5, r = 0.; for (int i = 0; i < 5; i++) { r += a * vn(p); p = p * 2.03 + 17.1; a *= .5; } return r; }
+      float fbm(vec2 p){ return texture2D(nz, p / 16.).r; }
       float gK, wet, seam, strip;`)
       .replace('#include <map_fragment>', /* glsl */`
         vec2 P = vW.xz; float n1 = fbm(P * .55 + 3.), n2 = fbm(P * 2.3 + 9.);
@@ -30,12 +44,12 @@ function roofMaterial(bit, grav) {
         seam = max(seamL, seamX); strip = h2(vec2(row, floor(jx / 7.5 + .5)));
         float edge = min(${ROOF.hx.toFixed(1)} - abs(P.x), ${ROOF.hz.toFixed(1)} - abs(P.y)) - ${ROOF.parapetW};
         gK = smoothstep(.50, .62, n1 * .75 + n2 * .3) * (1. - seam * .8); gK = max(gK, .75 * smoothstep(.55, .1, edge + .3 * n2));
-        wet = smoothstep(.585, .66, fbm(P * .42 + 31.7) + .06 * n2) * (1. - smoothstep(.0, .5, gK * .5 - .2));
+        float pud = fbm(P * .42 + 31.7) + .06 * n2; wet = smoothstep(.585, .66, pud) * (1. - smoothstep(.0, .5, gK * .5 - .2));
         vec4 tB = texture2D(map, vMapUv), tG = texture2D(gMap, P / 1.7);
         vec3 base = tB.rgb * vec3(2.5, 2.45, 2.4) * (.82 + .36 * strip) + .018; base = mix(base, tG.rgb * vec3(2.3, 2.15, 1.95), gK);
         base *= .72 + .56 * n2; base = mix(base, vec3(.022, .021, .021), seam * .75);
         base = mix(base, base * vec3(1.15, 1.02, .82) + vec3(.02,.014,.006), smoothstep(.5, .75, fbm(P * 1.1 + 70.)) * .8); // пыль и ржавые потёки
-        float damp = smoothstep(.52, .60, fbm(P * .42 + 31.7) + .06 * n2); base *= 1. - .42 * damp;
+        float damp = smoothstep(.52, .60, pud); base *= 1. - .42 * damp;
         diffuseColor.rgb *= mix(base, base * .45, wet);`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(texture2D(roughnessMap, vRoughnessMapUv).g * .75 + .2, texture2D(gArm, vW.xz / 1.7).g, gK); roughnessFactor = mix(roughnessFactor, .42, seam * .7); roughnessFactor = mix(roughnessFactor, .035, wet);`)
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.0;')
@@ -202,19 +216,19 @@ export async function buildRoof(scene, quality) {
   place('modular_airduct_rectangular_01', 'modular_airduct_rectangular_01_double_01', dm); place('modular_airduct_rectangular_01', 'modular_airduct_rectangular_01_vent_01', [mat4(DUCTS[0].x - 0.02, DUCTS[0].y + 0.015, DUCTS[0].z, 0, -Math.PI / 2, 0), mat4(DUCTS[1].x + 2.42, DUCTS[1].y + 0.015, DUCTS[1].z, 0, Math.PI / 2, 0)]);
   place('industrial_wall_lamp', null, [mat4(b.x1, 2.12 - 0.1, dc + 0.75, 0, Math.PI / 2, 0, 0.62)], false, true); place('security_camera_01', null, [mat4(b.x1 + 0.02, 2.05, b.z0 + 0.35, 0, Math.PI / 2, 0)], false, true);
   place('modular_industrial_pipes_01', 'modular_industrial_pipes_01_pipe02', [mat4(-7.3, 0.03, b.z1 + 0.13), mat4(-7.6, 0.03, b.z1 + 0.13)]);
-  const lamp = new THREE.PointLight(0xffb066, 1.6, 5, 2); lamp.position.set(b.x1 + 0.28, 2.0, dc + 0.75); root.add(lamp);
+  const lamp = new THREE.PointLight(0xffb066, 1.6, 5, 2); lamp.position.set(b.x1 + 0.28, 2.0, dc + 0.75); if (!LITE.on) root.add(lamp);
 
   // --- мелочь: галька, помёт, перья, листья ---
   const freeSpot = () => { for (;;) { const x = (R() * 2 - 1) * (hx - pw), z = (R() * 2 - 1) * (hz - pw); if (!COLLIDERS.some((q) => q.y0 < 0.05 && inside(q, x, z, 0.015))) return [x, z]; } };
   const col = (h, s, l) => new THREE.Color().setHSL(h, s, l), many = (n) => Math.round(n * (quality > 0 ? 1 : 0.4));
   const pebble = new THREE.IcosahedronGeometry(1, 0), pm = [], pc = []; for (let i = 0; i < many(2600); i++) { let [x, z] = freeSpot(); if (R() < 0.6) { const e = R() < 0.6; if (e) z = Math.sign(z) * (hz - pw - 0.04 - R() * R() * 0.7); else x = Math.sign(x) * (hx - pw - 0.04 - R() * R() * 0.7); if (COLLIDERS.some((q) => q.y0 < 0.05 && inside(q, x, z, 0.01))) continue; } const s = 0.003 + R() * R() * 0.0085; pm.push(mat4(x, s * 0.4, z, R() * 3, R() * 6, R() * 3, s, s * 0.7, s * (0.7 + R() * 0.5))); pc.push(col(0.08 + R() * 0.03, 0.08, 0.16 + R() * 0.28)); }
-  instances(root, pebble, new THREE.MeshStandardMaterial({ roughness: 0.95 }), pm, { colors: pc });
+  instances(root, pebble, new THREE.MeshStandardMaterial({ roughness: 0.95 }), pm, { colors: pc, cast: !LITE.on });
   const splat = new THREE.CircleGeometry(1, 11).rotateX(-Math.PI / 2); { const p = splat.attributes.position; for (let i = 1; i < p.count - 1; i++) { const k = 0.6 + R() * 0.6; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } p.setXYZ(p.count - 1, p.getX(1), 0, p.getZ(1)); }
   const sp = [], sc = []; for (let i = 0; i < many(1100); i++) { let x, z, y = 0; if (R() < 0.62) { const q = COLLIDERS.filter((u) => u.perch > 0 && u.t === 0 && u.y1 < 3); const u = q[(R() * q.length) | 0]; const out = R() < 0.45 ? 0.35 : -0.02; x = u.x0 - out + R() * (u.x1 - u.x0 + 2 * out); z = u.z0 - out + R() * (u.z1 - u.z0 + 2 * out); y = groundAt(x, z, 3, -0.015); if (y > 0.05 && !COLLIDERS.some((v) => v.t === 0 && Math.abs(v.y1 - y) < 1e-3 && inside(v, x, z, -0.02))) continue; } else [x, z] = freeSpot(); if (Math.abs(x) > hx - 0.02 || Math.abs(z) > hz - 0.02) continue; const s = 0.004 + R() * R() * 0.017; sp.push(mat4(x, y + 0.0025 + R() * 0.002, z, 0, R() * 6, 0, s, 1, s * (0.6 + R() * 0.8))); sc.push(col(0.12, 0.10 + R() * 0.1, 0.5 + R() * 0.32)); }
   instances(root, splat, new THREE.MeshStandardMaterial({ roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), sp, { colors: sc, cast: false });
   const leaf = new THREE.CircleGeometry(1, 7).rotateX(-Math.PI / 2); { const p = leaf.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, 0.25 * p.getX(i) ** 2 + 0.1 * p.getZ(i)); leaf.computeVertexNormals(); }
   const lm = [], lc = []; for (let i = 0; i < many(240); i++) { let [x, z] = freeSpot(); if (R() < 0.7) { x = Math.sign(x) * (hx - pw - 0.05 - R() * 0.5); if (COLLIDERS.some((q) => q.y0 < 0.05 && inside(q, x, z, 0.02))) continue; } const s = 0.012 + R() * 0.016; lm.push(mat4(x, 0.004, z, (R() - 0.5) * 0.7, R() * 6, (R() - 0.5) * 0.7, s, s, s * 0.6)); lc.push(col(0.06 + R() * 0.06, 0.45, 0.13 + R() * 0.16)); }
-  instances(root, leaf, new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide }), lm, { colors: lc });
+  instances(root, leaf, new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide }), lm, { colors: lc, cast: !LITE.on });
 
   B.build(root);
   return { tick: (dt) => { fan.rotation.y += dt * 9; }, galv: M.galv };

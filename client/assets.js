@@ -3,7 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
-const A = import.meta.env.BASE_URL + 'assets/';
+export const LITE = { on: false };
+let A = import.meta.env.BASE_URL + 'assets/';
+/** Телефон: набор с текстурами вдвое меньше. */
+export function useLite() { LITE.on = true; A = import.meta.env.BASE_URL + 'assets-m/'; ANISO = 2; }
 export const manager = new THREE.LoadingManager();
 const TL = new THREE.TextureLoader(manager), GL = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder), HL = new HDRLoader(manager);
 export let ANISO = 8;

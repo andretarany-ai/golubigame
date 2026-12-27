@@ -17,17 +17,24 @@ class Grade extends Effect { // цветокоррекция: холодные �
       o = vec4(c, i.a); }`, { blendFunction: BlendFunction.NORMAL, uniforms: new Map([['uPain', new THREE.Uniform(0)]]) }); }
 }
 
+// Телефон: та же цветокоррекция прямо в шейдере материалов, без промежуточных буферов и проходов
+const LITE_TONE = `vec3 CustomToneMapping( vec3 color ) {
+  vec3 c = AgXToneMapping(color); float l = dot(c, vec3(.2126,.7152,.0722)); c = mix(vec3(l), c, 1.10);
+  c += (1. - smoothstep(0., .45, l)) * vec3(-.004, .003, .009) + smoothstep(.42, 1., l) * vec3(.030, .010, -.026);
+  return clamp(mix(c, c * c * (3. - 2. * c), .34), 0., 1.); }`;
+
 export const PRESETS = [
-  { name: 'Низкая', dpr: 1, shadow: 1024, ao: false, bloom: true, soft: THREE.PCFShadowMap },
+  { name: 'Телефон', lite: true, dpr: 1.5, shadow: 1024, soft: THREE.PCFShadowMap },
   { name: 'Средняя', dpr: 1.25, shadow: 2048, ao: true, half: true, bloom: true, soft: THREE.PCFSoftShadowMap },
   { name: 'Высокая', dpr: 2, shadow: 4096, ao: true, half: false, bloom: true, soft: THREE.PCFSoftShadowMap },
 ];
 
 export async function createStage(canvas, quality) {
   const Pq = PRESETS[quality];
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: false, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !!Pq.lite, stencil: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, Pq.dpr)); renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = Pq.soft;
+  if (Pq.lite) { THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(/vec3 CustomToneMapping\( vec3 color \) \{ return color; \}/, LITE_TONE); renderer.toneMapping = THREE.CustomToneMapping; }
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.03, 1400);
 
   // солнце ставим туда, где оно на самом небе
@@ -44,11 +51,16 @@ export async function createStage(canvas, quality) {
   Object.assign(sun.shadow.camera, { left: -13.6, right: 13.6, top: 8.2, bottom: -7.4, near: 5, far: 52 }); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.012; sun.shadow.radius = 2.2; scene.add(sun, sun.target);
   scene.fog = new THREE.FogExp2(0xa9a7a6, 0.0036);
 
+  renderer.toneMappingExposure = 1.28;
+  if (Pq.lite) {
+    const size = (w, h) => { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }; size(innerWidth, innerHeight); addEventListener('resize', () => size(innerWidth, innerHeight));
+    renderer.shadowMap.autoUpdate = false; let n = 0; const veil = document.querySelector('#veil'); veil.hidden = false;
+    return { renderer, scene, camera, sun, dir, sunAz: want, pain: (v) => veil.classList.toggle('hurt', v > 0), composer: { setSize: size, render() { renderer.shadowMap.needsUpdate = n++ % 2 === 0; renderer.render(scene, camera); } } }; // тени через кадр
+  }
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType }); composer.addPass(new RenderPass(scene, camera));
   if (Pq.ao) { const ao = new N8AOPostPass(scene, camera, 1, 1); Object.assign(ao.configuration, { aoRadius: 0.32, distanceFalloff: 0.6, intensity: 2.6, halfRes: Pq.half, gammaCorrection: false, aoSamples: 16, denoiseSamples: 8, denoiseRadius: 12 }); ao.configuration.color = new THREE.Color(0.02, 0.03, 0.05); composer.addPass(ao); }
   const grade = new Grade(), tm = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
   const bloom = new BloomEffect({ intensity: 0.5, luminanceThreshold: 1.1, luminanceSmoothing: 0.5, mipmapBlur: true, radius: 0.72 });
-  renderer.toneMappingExposure = 1.28;
   composer.addPass(new EffectPass(camera, bloom, tm, grade, new VignetteEffect({ darkness: 0.46, offset: 0.27 }))); composer.addPass(new EffectPass(camera, new SMAAEffect({ preset: SMAAPreset.HIGH })));
   const resize = () => { const w = innerWidth, h = innerHeight; composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }; resize(); addEventListener('resize', resize);
   return { renderer, scene, camera, composer, sun, dir, sunAz: want, pain: (v) => { grade.uniforms.get('uPain').value = v; } };

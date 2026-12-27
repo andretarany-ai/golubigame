@@ -1,5 +1,6 @@
 // Помощники: сборка статичной геометрии по материалам, развёртка в метрах, инстансы.
 import * as THREE from 'three';
+import { LITE } from '../assets.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const V = new THREE.Vector3(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), E = new THREE.Euler();
@@ -71,7 +72,7 @@ export function instances(parent, geo, mat, matrices, { colors, cast = true, rec
   m.castShadow = cast; m.receiveShadow = receive; m.computeBoundingSphere(); parent.add(m); return m;
 }
 export function pbrMaterial(set, o = {}) {
-  const m = new THREE.MeshStandardMaterial({ map: set.map, normalMap: set.normalMap, aoMap: set.arm, roughnessMap: set.arm, metalnessMap: set.arm, metalness: 1, roughness: 1, ...o });
+  const m = new THREE.MeshStandardMaterial({ map: set.map, normalMap: set.normalMap, aoMap: LITE.on ? null : set.arm, roughnessMap: set.arm, metalnessMap: set.arm, metalness: 1, roughness: 1, ...o });
   return m;
 }
 export function rng(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }

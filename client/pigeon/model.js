@@ -65,7 +65,7 @@ class Builder {
 }
 
 export function buildPigeon(lod = 0) {
-  const g = new Builder(), q = lod ? 0.4 : 1, N = (n) => Math.max(2, Math.round(n * q));
+  const g = new Builder(), q = [1, 0.4, 0.24][lod], N = (n) => Math.max(2, Math.round(n * q));
 
   // --- корпус, шея, голова ---
   const chain = (s) => { // кости вдоль позвоночника

@@ -15,10 +15,10 @@ export const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); return a < 0 ? a
 export const emptyInput = () => ({ b: 0, mv: 0, my: 0, yaw: 0, pitch: 0 });
 
 export function makeBody(x = 0, y = 0, z = 0, yaw = 0) {
-  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, wing: WING, gun: 0, reload: 0, coo: 0, air: 0, ground: 1, flap: 0, run: 0, act: 0, jumpHeld: 0, dead: 0 };
+  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, wing: WING, gun: 0, reload: 0, coo: 0, air: 0, ground: 1, flap: 0, run: 0, act: 0, jumpHeld: 0, dead: 0, ko: 0 };
 }
 export const BODY_F32 = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'wing', 'gun', 'reload', 'coo', 'air'];
-export const BODY_U8 = ['ground', 'flap', 'run', 'act', 'jumpHeld', 'dead'];
+export const BODY_U8 = ['ground', 'flap', 'run', 'act', 'jumpHeld', 'dead', 'ko'];
 
 const approach = (v, t, d) => (v < t ? Math.min(t, v + d) : Math.max(t, v - d));
 
@@ -37,7 +37,8 @@ export function step(p, i, dt = DT) {
   p.reload = Math.max(0, p.reload - dt);
 
   // пистолет достаётся только стоя на опоре
-  const aim = (b & B.AIM) && p.ground;
+  // в нокауте выстреливший не может сразу спрятать оружие: перезаряжается у всех на виду
+  const aim = ((b & B.AIM) || (p.ko && p.reload > 0)) && p.ground;
   p.gun = approach(p.gun, aim ? 1 : 0, dt / (aim ? DRAW_T : 0.35));
   const armed = p.gun > 0.02;
 

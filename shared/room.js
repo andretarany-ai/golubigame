@@ -4,18 +4,19 @@ import { B, TICK, DT, step, makeBody, emptyInput, aimLine, rayPigeon, wrap, mulb
 import { Brain, randomPerch, randomGround } from './bot.js';
 import { encodeSnap, decodeInput } from './protocol.js';
 
-export const FLOCK = 128, ROUND = 300, BREAK = 12, MIN_HUNTERS = 5, MAX_PLAYERS = 24;
+export const FLOCK = 128, ROUND = 300, BREAK = 12, KO_ROUND = 240, KO_BREAK = 8, MIN_HUNTERS = 5, MAX_PLAYERS = 12;
+export const MODES = ['score', 'ko'];
 export const PTS = { human: 3, bird: -1, grain: 1 };
 const HIST = 45, SNAP_EVERY = 2;
 const AI_NAMES = ['Сизарь', 'Батон', 'Гражданин Гуль', 'Чердачный', 'Турман', 'Перо', 'Карниз', 'Дядя Витя'];
 
 export class Room {
-  constructor(id = 'main', seed = (Math.random() * 1e9) | 0, hunters = MIN_HUNTERS) {
-    this.id = id; this.hunters = hunters; this.rnd = mulberry(seed); this.tick = 0;
+  constructor(id = 'main', seed = (Math.random() * 1e9) | 0, hunters = MIN_HUNTERS, mode = 'score') {
+    this.id = id; this.mode = mode; this.ko = mode === 'ko'; this.hunters = hunters; this.rnd = mulberry(seed); this.tick = 0;
     this.players = new Map(); this.next = 1; this.empty = 0;
     this.birds = Array.from({ length: FLOCK }, () => this.makeBird());
     this.piles = []; this.pileT = 6; this.pileId = 1; this.spook = 30;
-    this.phase = 'play'; this.time = ROUND; this.dirty = true;
+    this.phase = 'play'; this.time = this.ko ? KO_ROUND : ROUND; this.dirty = true;
     this.balance();
   }
   makeBird() {
@@ -26,10 +27,17 @@ export class Room {
   // ---------- участники ----------
   join(name, send, ai = false) {
     const id = this.next++;
-    const pl = { id, name: cleanName(name) || 'Голубь ' + id, send, ai, bird: -1, queue: [], last: emptyInput(), ack: 0, view: 0, score: 0, kills: 0, miss: 0, deaths: 0, respawn: 0, grain: 0, hunt: null, huntT: 12 + this.rnd() * 25, sus: new Map() };
-    this.players.set(id, pl); this.possess(pl); this.balance(); this.dirty = true;
+    const pl = { id, name: cleanName(name) || 'Голубь ' + id, send, ai, bird: -1, queue: [], last: emptyInput(), ack: 0, view: 0, score: 0, wins: 0, out: false, kills: 0, miss: 0, deaths: 0, respawn: 0, grain: 0, hunt: null, huntT: 12 + this.rnd() * 25, sus: new Map() };
+    this.players.set(id, pl);
+    // в нокаут посреди раунда входят на место живого бота-охотника; если свободных нет — смотрят до следующего раунда
+    if (this.ko && !ai && this.phase === 'play' && this.humans() > 1 && this.time < KO_ROUND - 15) {
+      const sub = [...this.players.values()].find((p) => p.ai && !p.out);
+      if (sub) { this.leave(sub); this.possess(pl); } else pl.out = true;
+    } else this.possess(pl);
+    this.balance(); this.dirty = true;
     if (!ai) this.empty = 0;
-    pl.send?.({ t: 'hello', id, tick: this.tick, piles: this.piles, phase: this.phase, time: this.time });
+    pl.send?.({ t: 'hello', id, mode: this.mode, tick: this.tick, piles: this.piles, phase: this.phase, time: this.time });
+    if (pl.out) this.spectate(pl);
     return pl;
   }
   leave(pl) {
@@ -39,7 +47,9 @@ export class Room {
   humans() { let n = 0; for (const p of this.players.values()) if (!p.ai) n++; return n; }
   balance() {
     const ai = [...this.players.values()].filter((p) => p.ai), need = Math.max(0, this.hunters - this.humans());
-    if (this._bal) return; this._bal = true;
+    if (this._bal) return;
+    if (this.ko && this.phase === 'play' && this.tick > 0 && this.humans() !== 1) return; // состав раунда нокаута не меняем
+    this._bal = true;
     for (let i = ai.length; i < need; i++) {
       const used = new Set([...this.players.values()].map((p) => p.name));
       this.join(AI_NAMES.find((n) => !used.has(n)) || 'Сизарь II', null, true);
@@ -58,12 +68,12 @@ export class Room {
       if (d > bs) { bs = d; best = i; }
     }
     pl.bird = best; pl.queue.length = 0; pl.last = emptyInput(); pl.respawn = 0; pl.grain = 0; pl.hunt = null;
-    const b = this.birds[best]; pl.last.my = pl.last.yaw = b.p.yaw; b.owner = pl;
+    const b = this.birds[best]; pl.out = false; b.p.ko = this.ko ? 1 : 0; b.p.gun = 0; pl.last.my = pl.last.yaw = b.p.yaw; b.owner = pl;
     pl.send?.({ t: 'body', i: best, yaw: b.p.yaw });
   }
   release(pl) {
     const b = this.birds[pl.bird];
-    if (b && b.owner === pl) { b.owner = null; b.brain.i.my = b.p.yaw; b.brain.go('idle', 0.5 + this.rnd() * 2); }
+    if (b && b.owner === pl) { b.owner = null; b.p.ko = 0; b.brain.i.my = b.p.yaw; b.brain.go('idle', 0.5 + this.rnd() * 2); }
     pl.bird = -1;
   }
   input(pl, buf) {
@@ -102,25 +112,47 @@ export class Room {
     }
     this.separate();
 
-    for (const pl of this.players.values()) if (pl.respawn > 0 && (pl.respawn -= DT) <= 0) { this.release(pl); this.possess(pl); this.dirty = true; }
+    for (const pl of this.players.values()) if (pl.respawn > 0 && (pl.respawn -= DT) <= 0) {
+      this.release(pl); this.dirty = true;
+      if (this.ko && this.phase === 'play') this.spectate(pl); else this.possess(pl);
+    }
+    if (this.ko && this.phase === 'play' && this.tick % 10 === 0) this.checkKnockout();
 
     if (this.tick % SNAP_EVERY === 0) for (const pl of this.players.values()) {
       if (pl.ai || !pl.send) continue;
-      pl.send(encodeSnap(this.tick, pl.ack, pl.bird, this.birds[pl.bird].p, this.birds));
+      const b = this.birds[pl.bird]; pl.send(encodeSnap(this.tick, pl.ack, b ? pl.bird : 255, b ? b.p : null, this.birds));
     }
     if (this.dirty || this.tick % (TICK * 5) === 0) { this.dirty = false; this.scores(); }
   }
   flip() {
-    if (this.phase === 'play') { this.phase = 'break'; this.time = BREAK; }
+    if (this.phase === 'play') {
+      this.phase = 'break'; this.time = this.ko ? KO_BREAK : BREAK;
+      if (this.ko) { // победил последний живой; если вышло время — живой с большим числом снятых
+        const l = this.alive().sort((a, b) => b.kills - a.kills), w = l.length === 1 || (l[0] && l[0].kills > l[1].kills) ? l[0] : null;
+        if (w) w.wins++; this.winner = w ? w.id : 0;
+      }
+    }
     else {
-      this.phase = 'play'; this.time = ROUND;
-      for (const p of this.players.values()) p.score = p.kills = p.miss = p.deaths = p.grain = 0;
+      this.time = this.ko ? KO_ROUND : ROUND; this.winner = 0;
+      for (const p of this.players.values()) {
+        p.score = p.kills = p.miss = p.deaths = p.grain = 0; p.huntT = 14 + this.rnd() * 25; p.sus.clear();
+        if (this.ko) { this.release(p); this.possess(p); }
+      }
+      this.balance(); this.phase = 'play';
     }
     this.scores(); this.cast({ t: 'phase', phase: this.phase, time: this.time });
   }
   scores() {
-    this.cast({ t: 'score', time: Math.max(0, Math.round(this.time)), phase: this.phase, p: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, s: p.score, k: p.kills, m: p.miss, ai: p.ai ? 1 : 0, d: p.respawn > 0 ? 1 : 0 })).sort((a, b) => b.s - a.s) });
+    for (const p of this.players.values()) if (p.out) this.spectate(p);
+    this.cast({ t: 'score', mode: this.mode, win: this.winner || 0, time: Math.max(0, Math.round(this.time)), phase: this.phase, p: [...this.players.values()].map((p) => ({ id: p.id, n: p.name, s: this.ko ? p.wins : p.score, k: p.kills, m: p.miss, ai: p.ai ? 1 : 0, d: p.respawn > 0 || p.out ? 1 : 0 })).sort((a, b) => b.s - a.s) });
   }
+  alive() { return [...this.players.values()].filter((p) => !p.out && p.bird >= 0 && !this.birds[p.bird].p.dead); }
+  checkKnockout() {
+    const l = this.alive();
+    if (this.humans() > 0 && this.players.size > 1 && (l.length <= 1 || !l.some((p) => !p.ai))) this.flip();
+  }
+  /** Выбывший смотрит за оставшимися. Живым эти сведения не уходят. */
+  spectate(pl) { pl.out = true; pl.bird = -1; pl.send?.({ t: 'out', see: this.alive().map((p) => p.bird) }); }
   cast(m) { for (const p of this.players.values()) p.send?.(m); }
 
   // ---------- среда ----------
@@ -144,7 +176,7 @@ export class Room {
   }
   nearPile(x, z, r) { let best = null, bd = r; for (const p of this.piles) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = p; } } return best; }
   eat(pl, p) {
-    if (p.act !== 1 || this.phase !== 'play') return;
+    if (p.act !== 1 || this.phase !== 'play' || this.ko) return;
     const k = this.nearPile(p.x, p.z, 0.8);
     if (!k) return;
     pl.grain += DT; k.n -= DT * 3;
@@ -198,8 +230,8 @@ export class Room {
       const live = this.phase === 'play';
       if (who) {
         if (live) { pl.score += PTS.human; pl.kills++; who.deaths++; }
-        who.respawn = 4; who.hunt = null; ev.who = who.id; ev.by = pl.id;
-        who.send?.({ t: 'dead', by: pl.name, i: pl.bird });
+        who.respawn = this.ko ? 2.6 : 4; who.hunt = null; ev.who = who.id; ev.by = pl.id;
+        who.send?.({ t: 'dead', by: pl.name, i: hit });
       } else { if (live) { pl.score += PTS.bird; pl.miss++; } pl.send?.({ t: 'wrong' }); }
       this.dirty = true;
     }

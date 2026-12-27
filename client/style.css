@@ -27,9 +27,29 @@ summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; } dl { display:
 #tip { position: absolute; left: 0; right: 0; bottom: 54px; text-align: center; font-size: 16px; padding: 0 20px; }
 #board { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgb(var(--shade) / .84); padding: 20px 26px; border-radius: 4px; border-spacing: 0; min-width: min(480px, 94vw); font-variant-numeric: tabular-nums; } caption { font: 700 34px/1 var(--cond); text-align: left; padding: 18px 26px 14px; background: rgb(var(--shade) / .84); border-radius: 4px 4px 0 0; } #board th { font-weight: 400; font-size: 14px; color: var(--dim); } #board th, #board td { text-align: right; padding: 5px 0 5px 18px; } #board :is(th, td):first-child { text-align: left; padding-left: 0; } #board tr.me td { color: #ffab6b; font-weight: 600; } #board small { color: var(--dim); }
 
-#touch button { position: absolute; pointer-events: auto; width: 74px; height: 74px; padding: 0; border-radius: 50%; font-size: 14px; background: rgb(var(--shade) / .42); touch-action: none; } #touch button.on { background: var(--iris); color: #17110a; }
-#touch [data-b=jump] { right: 22px; bottom: 34px; width: 88px; height: 88px; } #touch [data-b=gun] { right: 124px; bottom: 26px; } #touch [data-b=fire] { right: 112px; bottom: 112px; } #touch [data-b=peck] { right: 24px; bottom: 136px; } #touch [data-b=coo] { right: 24px; bottom: 220px; width: 58px; height: 58px; } #touch [data-b=menu] { left: 18px; top: 60px; width: 62px; height: 40px; border-radius: 3px; }
-#stick { position: absolute; width: 116px; height: 116px; border: 1.5px solid rgb(255 255 255 / .4); border-radius: 50%; left: 34px; bottom: 40px; } #stick i { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px; border-radius: 50%; background: rgb(255 255 255 / .35); }
-@media (pointer: coarse) { .desk { display: none; } .touch { display: block; } #tip { bottom: auto; top: 58px; } #note { top: 34%; } #wing { bottom: 14px; } }
-@media (max-width: 620px) { #menu { background: rgb(var(--shade) / .62); gap: 16px; justify-content: flex-start; } .opts { grid-template-columns: 1fr 1fr; } }
-@media (max-height: 760px) { #menu { justify-content: flex-start; gap: 14px; } h1 { font-size: clamp(48px, 7vw, 84px); } }
+#veil { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 52%, rgb(8 8 12 / .42)); } #veil.hurt { background: radial-gradient(ellipse at center, rgb(70 20 14 / .25), rgb(40 6 4 / .8)); }
+#touch button { position: absolute; pointer-events: auto; width: 68px; height: 68px; padding: 0; border-radius: 50%; font-size: 13px; background: rgb(var(--shade) / .46); touch-action: none; }
+#touch { --r: max(18px, env(safe-area-inset-right)); --b: max(20px, env(safe-area-inset-bottom)); }
+#touch button.on { background: rgb(255 255 255 / .32); }
+#touch [data-b=main] { right: var(--r); bottom: var(--b); width: 104px; height: 104px; font-size: 17px; font-weight: 600; } #touch [data-b=gun] { right: calc(var(--r) + 116px); bottom: var(--b); width: 80px; height: 80px; }
+#touch [data-b=peck] { right: calc(var(--r) + 84px); bottom: calc(var(--b) + 92px); } #touch [data-b=coo] { right: calc(var(--r) + 4px); bottom: calc(var(--b) + 116px); } #touch [data-b=sit] { right: calc(var(--r) + 160px); bottom: calc(var(--b) + 92px); }
+#touch :is([data-b=menu], [data-b=board]) { top: max(12px, env(safe-area-inset-top)); width: 64px; height: 40px; border-radius: 3px; } #touch [data-b=menu] { right: var(--r); } #touch [data-b=board] { right: calc(var(--r) + 72px); }
+#touch.armed [data-b=main] { background: var(--iris); color: #17110a; } #touch.armed [data-b=gun] { background: rgb(var(--shade) / .8); border-color: var(--iris); } #touch:is(.armed, .out) :is([data-b=peck], [data-b=coo], [data-b=sit]), #touch.out [data-b=gun] { display: none; }
+#stick { position: absolute; width: 124px; height: 124px; border: 1.5px solid rgb(255 255 255 / .34); border-radius: 50%; left: max(26px, env(safe-area-inset-left)); bottom: calc(var(--b) + 8px); } #stick i { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; background: rgb(255 255 255 / .34); } #stick.run { border-color: var(--iris); } #touch.out #stick { display: none; }
+
+fieldset { grid-column: 1 / -1; border: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-width: 0; } legend { position: absolute; clip-path: inset(50%); }
+#modes label { position: relative; display: block; padding: 11px 13px; border: 1px solid rgb(255 255 255 / .28); border-radius: 3px; background: rgb(var(--shade) / .5); cursor: pointer; color: var(--ink); } #modes input { position: absolute; opacity: 0; } #modes b { display: block; font: 700 25px/1.05 var(--cond); } #modes span { font-size: 13.5px; line-height: 1.35; color: var(--dim); display: block; }
+#modes label:has(:checked) { border-color: var(--iris); box-shadow: inset 0 0 0 1px var(--iris); } #modes label:has(:focus-visible) { outline: 2px solid var(--iris); outline-offset: 2px; } #modes label:has(:disabled) { cursor: default; opacity: .75; }
+ul.touch { padding-left: 1.1em; font-size: 15px; color: var(--dim); }
+#menu { padding-left: max(20px, env(safe-area-inset-left), 4vw); overscroll-behavior: contain; } #menu > * { flex-shrink: 0; }
+input:not([type=range]), select { font-size: 16px; }
+@media (pointer: coarse) {
+  .desk { display: none; } ul.touch { display: block; } #menu { touch-action: pan-y; }
+  #top { font-size: 26px; gap: 13px; left: max(16px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top)); } #who { font-size: 14px; } #feed { top: 66px; right: max(18px, env(safe-area-inset-right)); }
+  #tip { bottom: auto; top: 52px; font-size: 15px; } #note { top: 27%; } #wing { bottom: 14px; }
+}
+@media (max-width: 620px) { #menu { width: 100%; background: rgb(var(--shade) / .60); gap: 16px; justify-content: flex-start; } .opts { grid-template-columns: 1fr 1fr; } .row button { flex: 1 1 auto; padding: 0 14px; } .go { flex-basis: 100% !important; } #tip { top: 74px; } #feed { top: 104px; } }
+@media (max-height: 860px) { #menu { justify-content: flex-start; gap: 14px; } h1 { font-size: clamp(46px, 7vw, 88px); } }
+@media (max-height: 480px) { #menu { width: min(600px, 74%); padding-top: 14px; padding-bottom: 14px; gap: 10px; } h1 { font-size: 40px; } h1 br, .lead { display: none; } }
+/* таблица и кнопки действий не спорят за место */
+@media (pointer: coarse) { #hud:has(#board:not([hidden])) :is(#note, #tip, #touch [data-b=main], #touch [data-b=gun], #touch [data-b=peck], #touch [data-b=coo], #touch [data-b=sit]) { visibility: hidden; } }

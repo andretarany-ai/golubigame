@@ -6,7 +6,7 @@ import { buildRoof } from './scene/roof.js';
 import { buildCity } from './scene/city.js';
 import { FX } from './scene/fx.js';
 import { Flock, preparePistol } from './pigeon/flock.js';
-import { manager, model, pigeonTextures } from './assets.js';
+import { manager, model, pigeonTextures, useLite } from './assets.js';
 import { online, offline } from './net.js';
 import { Input } from './input.js';
 import * as snd from './audio.js';
@@ -17,6 +17,7 @@ import { groundAt, rayWorld } from '../shared/world.js';
 
 const $ = (s) => document.querySelector(s), qs = new URLSearchParams(location.search), store = (k, d) => { try { return localStorage.getItem('gol.' + k) ?? d; } catch { return d; } }, save = (k, v) => { try { localStorage.setItem('gol.' + k, v); } catch {} };
 const coarse = matchMedia('(pointer: coarse)').matches, quality = +(qs.get('q') ?? store('q', coarse ? 0 : 2));
+if (quality === 0) useLite();
 manager.onProgress = (_, a, b) => { $('#load b').style.width = Math.round((a / Math.max(b, 60)) * 100) + '%'; };
 
 const canvas = $('#c'), hud = $('#hud'), menu = $('#menu'), input = new Input(canvas, hud);
@@ -33,7 +34,7 @@ const demo = new Room('demo', 20); for (let i = 0; i < 300; i++) demo.update(); 
 
 function onSnap(buf) {
   const s = decodeSnap(buf), t = performance.now() / 1000; const off = s.tick - t * TICK; clock = clock === null || Math.abs(off - clock) > 25 ? off : off > clock ? clock + (off - clock) * 0.2 : clock + (off - clock) * 0.02;
-  if (snaps.length && s.tick < snaps.at(-1).tick) snaps = []; snaps.push(s); if (snaps.length > 40) snaps.shift();
+  if (snaps.length && s.tick <= snaps.at(-1).tick) { if (snaps.at(-1).tick - s.tick < 300) return; snaps = []; } snaps.push(s); if (snaps.length > 40) snaps.shift();
   if (!playing || s.self === 255) return;
   if (s.self !== me || !body || body.dead !== s.body.dead) { me = s.self; body = { ...s.body }; prev = { ...body }; pending = []; err.set(0, 0, 0); return; }
   // сверка с сервером: берём его состояние и заново проигрываем неподтверждённый ввод
@@ -42,15 +43,16 @@ function onSnap(buf) {
 }
 function onMsg(m) {
   switch (m.t) {
-    case 'hello': myId = m.id; phase = m.phase; endsAt = now + m.time; for (const p of fx.piles.slice()) fx.delPile(p.id); m.piles.forEach((p) => fx.addPile(p)); break;
-    case 'body': input.reset(m.yaw); if (dead) { blend = { t: 0, p: camera.position.clone(), q: camera.quaternion.clone() }; note('Вы снова голубь', 1.8); } dead = null; stage.pain(0); body = null; break;
-    case 'dead': dead = { by: m.by, i: m.i }; body = null; stage.pain(0.6); note(`Вас вычислил ${m.by}`, 3.4); break;
-    case 'wrong': note('Это был просто голубь. −1', 2); break;
+    case 'hello': mode = m.mode; out = null; dead = null; body = null; me = -1; stage.pain(0); myId = m.id; phase = m.phase; endsAt = now + m.time; for (const p of fx.piles.slice()) fx.delPile(p.id); m.piles.forEach((p) => fx.addPile(p)); break;
+    case 'body': input.reset(m.yaw); if (dead) { blend = { t: 0, p: camera.position.clone(), q: camera.quaternion.clone() }; note('Вы снова голубь', 1.8); } dead = null; out = null; me = -1; stage.pain(0); body = null; break;
+    case 'dead': dead = { by: m.by, i: m.i }; body = null; stage.pain(0.6); navigator.vibrate?.([60, 40, 120]); note(`Вас вычислил ${m.by}`, 3.4); break;
+    case 'out': if (!out) { out = { see: m.see, k: 0 }; dead = null; body = null; me = -1; stage.pain(0); input.reset(input.yaw); if (phase === 'play') { note('Вы выбыли', 2); tip(input.touch ? '«Другой» переключает, за кем смотреть' : 'Клик переключает, за кем смотреть', 6); } } else { const cur = out.see[out.k]; out.see = m.see; out.k = Math.max(0, m.see.indexOf(cur)); } break;
+    case 'wrong': note(mode === 'ko' ? 'Это был просто голубь. Теперь все смотрят на вас' : 'Это был просто голубь. −1', 2); break;
     case 'grain': note('Наклевались. +1', 1.3); break;
     case 'pile': fx.addPile(m); tip('Кто-то рассыпал крошки'); break;
     case 'unpile': fx.delPile(m.id); break;
-    case 'score': board = m.p; phase = m.phase; if (Math.abs(endsAt - now - m.time) > 1.5) endsAt = now + m.time; drawBoard(); break;
-    case 'phase': phase = m.phase; endsAt = now + m.time; if (m.phase === 'play') { note('Новый раунд', 1.6); } drawBoard(); break;
+    case 'score': board = m.p; phase = m.phase; mode = m.mode; winner = m.win; if (Math.abs(endsAt - now - m.time) > 1.5) endsAt = now + m.time; drawBoard(); break;
+    case 'phase': phase = m.phase; endsAt = now + m.time; if (m.phase === 'play') note(mode === 'ko' ? 'Нокаут. Одна жизнь' : 'Новый раунд', 1.8); else if (mode === 'ko') note(winner === myId ? 'Вы последний на крыше' : winner ? `Остался ${board.find((p) => p.id === winner)?.n}` : 'Ничья', 4); drawBoard(); break;
     case 'shot': onShot(m); break;
   }
 }
@@ -58,35 +60,52 @@ function onShot(m) {
   const s = states[m.i]; let x = s.x, y = s.y + 0.17, z = s.z; const dx = m.at[0] - x, dy = m.at[1] - y, dz = m.at[2] - z, l = Math.hypot(dx, dy, dz) || 1; x += (dx / l) * 0.26 - Math.cos(s.yaw) * 0.06; z += (dz / l) * 0.26 + Math.sin(s.yaw) * 0.06;
   fx.shot(x, y, z, dx / l, dy / l, dz / l); snd.shot(x, y, z); flock.rigs[m.i].kick = 1; const d = camera.position.distanceTo(new THREE.Vector3(x, y, z)); shake = Math.max(shake, m.i === me ? 1 : 0.5 / (1 + d));
   if (m.hit >= 0) fx.burst(m.at[0], m.at[1] - 0.1, m.at[2], dx / l, dz / l); else if (!m.far) { fx.hit(...m.at); snd.click(...m.at, 1400, 0.4, 0.09); }
-  if (m.who) { const n = (id) => board.find((p) => p.id === id)?.n || '?'; feed(m.by === myId ? 'Вы' : n(m.by), m.who === myId ? 'вас' : n(m.who)); if (m.by === myId) note('Человек! +3', 1.8); }
+  if (m.who) { const n = (id) => board.find((p) => p.id === id)?.n || '?'; feed(m.by === myId ? 'Вы' : n(m.by), m.who === myId ? 'вас' : n(m.who)); if (m.by === myId) note(mode === 'ko' ? 'Человек!' : 'Человек! +3', 1.8); }
 }
 
 // ---------- интерфейс ----------
-let board = [], noteT = 0, tipT = 0; const note = (t, d) => { $('#note').textContent = t; $('#note').classList.add('on'); noteT = d; }, tip = (t, d = 4) => { $('#tip').textContent = t; tipT = d; };
+let mode = 'score', winner = 0, out = null, board = [], noteT = 0, tipT = 0; const note = (t, d) => { $('#note').textContent = t; $('#note').classList.add('on'); noteT = d; }, tip = (t, d = 4) => { $('#tip').textContent = t; tipT = d; };
 function feed(a, b) { const li = document.createElement('li'), x = document.createElement('b'), y = document.createElement('b'); x.textContent = a; y.textContent = b; li.append(x, a === 'Вы' ? ' сняли ' : ' → ', y); $('#feed').prepend(li); setTimeout(() => li.remove(), 7000); while ($('#feed').children.length > 5) $('#feed').lastChild.remove(); }
 function drawBoard() {
-  const b = $('#board'), tb = b.tBodies[0]; b.caption.textContent = phase === 'break' ? (board[0] ? `Победа: ${board[0].n}` : 'Раунд окончен') : 'Счёт';
-  tb.replaceChildren(...board.map((p) => { const r = document.createElement('tr'); if (p.id === myId) r.className = 'me'; const c = document.createElement('td'); c.textContent = p.n; if (p.ai) { const s = document.createElement('small'); s.textContent = ' бот'; c.append(s); } r.append(c); for (const v of [p.s, p.k, p.m]) { const d = document.createElement('td'); d.textContent = v; r.append(d); } return r; }));
-  const m = board.find((p) => p.id === myId); $('#pts').textContent = m ? `${m.s} очк.` : ''; const h = board.filter((p) => p.id !== myId && !p.ai).length, a = board.filter((p) => p.ai).length; $('#who').textContent = h ? `Ещё людей на крыше: ${h}` + (a ? `, ботов-охотников: ${a}` : '') : `Ботов-охотников: ${a}`;
+  const b = $('#board'), tb = b.tBodies[0]; b.caption.textContent = phase === 'break' ? (mode === 'ko' ? (winner ? `Победа: ${board.find((p) => p.id === winner)?.n ?? ''}` : 'Ничья') : board[0] ? `Победа: ${board[0].n}` : 'Раунд окончен') : mode === 'ko' ? 'Нокаут' : 'Счёт'; $('#h1').textContent = mode === 'ko' ? 'Победы' : 'Очки';
+  tb.replaceChildren(...board.map((p) => { const r = document.createElement('tr'); if (p.id === myId) r.className = 'me'; const c = document.createElement('td'); c.textContent = p.n; if (p.ai) { const s = document.createElement('small'); s.textContent = ' бот'; c.append(s); } if (mode === 'ko' && p.d && phase === 'play') { const s = document.createElement('small'); s.textContent = ' выбыл'; c.append(s); } r.append(c); for (const v of [p.s, p.k, p.m]) { const d = document.createElement('td'); d.textContent = v; r.append(d); } return r; }));
+  const m = board.find((p) => p.id === myId); if (mode === 'ko') { $('#pts').textContent = `Осталось: ${board.filter((p) => !p.d).length}`; $('#who').textContent = m?.s ? `Ваши победы: ${m.s}` : ''; return; } $('#pts').textContent = m ? `${m.s} очк.` : ''; const h = board.filter((p) => p.id !== myId && !p.ai).length, a = board.filter((p) => p.ai).length; $('#who').textContent = h ? `Ещё людей на крыше: ${h}` + (a ? `, ботов-охотников: ${a}` : '') : `Ботов-охотников: ${a}`;
 }
-const showMenu = (v) => { menu.hidden = !v; input.on = !v; if (v) { input.clear(); if (document.pointerLockElement) document.exitPointerLock(); $('#play').textContent = playing ? 'Продолжить' : 'Играть'; $('#solo').hidden = playing; for (const i of ['#name', '#room']) $(i).disabled = playing; } else canvas.focus(); };
+const showMenu = (v) => { menu.hidden = !v; input.on = !v; if (v) { input.clear(); if (document.pointerLockElement) document.exitPointerLock(); $('#play').textContent = playing ? 'Продолжить' : 'Играть'; $('#solo').hidden = playing; for (const i of document.querySelectorAll('#name, #room, #modes input')) i.disabled = playing; } else canvas.focus(); };
 input.onmenu = () => showMenu(true);
 addEventListener('keydown', (e) => { if (e.code === 'Escape' && playing && !input.locked) showMenu(menu.hidden); });
 $('#name').value = store('name', ''); $('#room').value = qs.get('room') || ''; $('#q').value = quality; $('#sens').value = input.sens = +store('sens', 1); $('#vol').value = store('vol', 0.7); snd.setVolume(+$('#vol').value);
 $('#q').onchange = (e) => { save('q', e.target.value); const u = new URL(location); u.searchParams.delete('q'); if (u.href === location.href) location.reload(); else location.href = u; };
 $('#sens').oninput = (e) => save('sens', (input.sens = +e.target.value)); $('#vol').oninput = (e) => { save('vol', e.target.value); snd.setVolume(+e.target.value); };
-const on = { snap: onSnap, msg: onMsg, lost: () => { playing = false; link = null; me = -1; body = null; snaps = []; clock = null; hud.hidden = true; $('#msg').textContent = 'Связь с сервером прервалась. Зайдите ещё раз.'; showMenu(true); } };
-async function start(solo) {
+const modeNow = () => $('#modes input:checked').value;
+let last = null, tries = 0;
+function drop() { playing = false; link = null; me = -1; body = null; dead = null; out = null; snaps = []; clock = null; hud.hidden = true; stage.pain(0); for (const p of fx.piles.slice()) fx.delPile(p.id); }
+const on = { snap: onSnap, msg: onMsg, lost: () => { drop(); showMenu(true); if (tries++ > 3) { $('#msg').textContent = 'Связь пропала. Попробуйте зайти ещё раз.'; return; } start(false, 'Хост вышел, собираем крышу заново'); } };
+async function handheld() { // весь экран, горизонтально и без гашения — где браузер это умеет
+  if (!input.touch) return;
+  try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }); await screen.orientation?.lock?.('landscape'); } catch {}
+  try { await navigator.wakeLock?.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && playing && input.touch) navigator.wakeLock?.request('screen').catch(() => {}); });
+async function start(solo, why) {
   if (playing) { showMenu(false); input.lock(); return; }
-  snd.initAudio(); input.lock(); const name = $('#name').value.trim(), room = $('#room').value.trim(); save('name', name); $('#msg').textContent = solo ? '' : 'Подключаемся…'; $('#play').disabled = $('#solo').disabled = true;
+  if (!why) { tries = 0; snd.initAudio(); input.lock(); handheld(); }
+  const name = $('#name').value.trim(), room = $('#room').value.trim(), md = modeNow(); save('name', name); save('mode', md); $('#msg').textContent = solo ? '' : why || 'Подключаемся'; $('#play').disabled = $('#solo').disabled = true;
   snaps = []; clock = null; me = -1; seq = 0; pending = []; playing = true;
   try {
-    link = solo ? offline(name || 'Вы', on) : await online(name, room, on); $('#msg').textContent = ''; hud.hidden = false; $('#touch').hidden = !input.touch; showMenu(false);
-    if (room && !solo) { const u = new URL(location); u.searchParams.set('room', room); history.replaceState(null, '', u); }
-    note('Вы — голубь в центре кадра', 2.6); tip(input.touch ? 'Ходите как птица. Пистолет достают один раз и наверняка' : 'E клевать, Q ворковать, пробел лететь, правая кнопка — пистолет', 9);
-  } catch (e) { playing = false; if (document.pointerLockElement) document.exitPointerLock(); $('#msg').textContent = e.message === 'full' ? 'Комната заполнена. Выберите другую.' : 'Сервер не отвечает. Можно сыграть против ботов без сети.'; }
+    link = solo ? offline({ name: name || 'Вы', mode: md, on }) : await online({ name, room, mode: md, on, status: (t) => { $('#msg').textContent = t; } });
+    $('#msg').textContent = ''; hud.hidden = false; $('#touch').hidden = !input.touch; showMenu(false);
+    if (!solo) { const u = new URL(location); room ? u.searchParams.set('room', room) : u.searchParams.delete('room'); u.searchParams.set('mode', md); history.replaceState(null, '', u); }
+    note('Вы — голубь в центре кадра', 2.6); tip(!solo && link.host ? (input.touch ? 'Комнату держит ваш телефон: не сворачивайте игру' : 'Комнату держит ваш браузер: не закрывайте вкладку') : input.touch ? 'Слева идти, справа смотреть' : 'E клевать, Q ворковать, пробел лететь, правая кнопка — пистолет', 8);
+  } catch (e) { drop(); if (document.pointerLockElement) document.exitPointerLock(); showMenu(true); $('#msg').textContent = e.message === 'full' ? 'Комната заполнена, в ней уже 12 человек.' : e.message === 'silent' ? 'Не удалось соединиться с хостом. Попробуйте другую сеть или другую комнату.' : 'Нет связи с сервером знакомств. Проверьте интернет или сыграйте без сети.'; }
   $('#play').disabled = $('#solo').disabled = false;
 }
+$('#invite').onclick = async () => {
+  const f = $('#room'); if (!playing && !f.value.trim()) f.value = 'крыша-' + (1000 + Math.floor(Math.random() * 9000));
+  const u = new URL(location.href.split(/[?#]/)[0]); if (f.value.trim()) u.searchParams.set('room', f.value.trim()); u.searchParams.set('mode', modeNow());
+  try { if (coarse && navigator.share) await navigator.share({ title: 'Свой среди голубей', url: u.href }); else { await navigator.clipboard.writeText(u.href); $('#msg').textContent = 'Ссылка скопирована. Отправьте её друзьям и нажмите «Играть».'; } } catch (e) { if (e.name !== 'AbortError') $('#msg').textContent = u.href; }
+};
+{ const m = qs.get('mode') || store('mode', 'score'), r = document.querySelector(`#modes input[value="${m === 'ko' ? 'ko' : 'score'}"]`); r.checked = true; }
 $('#join').onsubmit = (e) => { e.preventDefault(); start(false); }; $('#solo').onclick = () => start(true);
 
 // ---------- кадр ----------
@@ -104,7 +123,7 @@ function playCamera(dt, s) {
   const o = aimLine({ x: s.x, y: camY, z: s.z }, input.yaw, input.pitch), k = aimK, px = s.x + (o.ox - s.x) * k, pz = s.z + (o.oz - s.z) * k, py = o.oy - 0.05 * (1 - k);
   const want = (coarse ? 1.2 : 1.05) + (0.5 - 1.05) * k, free = rayWorld(px, py, pz, -o.dx, -o.dy, -o.dz, want + 0.08) - 0.08; camDist += (Math.max(0.12, Math.min(want, free)) - camDist) * (free < camDist ? 1 : 1 - Math.exp(-dt * 7));
   vP.set(px - o.dx * camDist, py - o.dy * camDist, pz - o.dz * camDist); vP.y = Math.max(vP.y, groundAt(vP.x, vP.z, vP.y + 0.05) + 0.05); vD.set(px + o.dx * 5, py + o.dy * 5, pz + o.dz * 5); LOOK.lookAt(vP, vD, UP); vQ.setFromRotationMatrix(LOOK);
-  const fov = 52 - 16 * k; input.zoom = 1 - 0.45 * k; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  const fov = (camera.aspect < 1 ? 68 : 52) - 16 * k; input.zoom = 1 - 0.45 * k; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   if (blend && (blend.t += dt / 0.9) < 1) { const e = blend.t * blend.t * (3 - 2 * blend.t); camera.position.lerpVectors(blend.p, vP, e); camera.quaternion.slerpQuaternions(blend.q, vQ, e); } else { blend = null; camera.position.copy(vP); camera.quaternion.copy(vQ); }
   if (shake > 0.01) { camera.rotateX(shake * 0.016 * Math.sin(tAll * 71)); camera.rotateZ(shake * 0.010 * Math.sin(tAll * 57)); shake *= Math.exp(-dt * 9); }
 }
@@ -121,11 +140,11 @@ function simulate(dt) {
 }
 function frame(ms) {
   requestAnimationFrame(frame); const t = ms / 1000, dt = Math.min(0.1, Math.max(0.0001, t - (frame.last ?? t))); frame.last = t; now = performance.now() / 1000; tAll += dt;
-  if (playing && link) { link.tick(dt); simulate(dt); } else { demoAcc = Math.min(demoAcc + dt, 0.1); while (demoAcc >= DT) { demoAcc -= DT; demo.update(); if (demo.tick % 2 === 0) onSnap(encodeSnap(demo.tick, 0, 255, null, demo.birds)); } }
+  if (playing && link) { link.tick(dt); if (!link) return; if (out) { if (input.fire) { input.fire = 0; out.k++; camY = null; } acc = 0; } else simulate(dt); } else { demoAcc = Math.min(demoAcc + dt, 0.1); while (demoAcc >= DT) { demoAcc -= DT; demo.update(); if (demo.tick % 2 === 0) onSnap(encodeSnap(demo.tick, 0, 255, null, demo.birds)); } }
   if (clock !== null) interpolate(now * TICK + clock - 4);
   if (playing && body && !body.dead && prev) { const k = acc / DT, s = states[me]; err.multiplyScalar(Math.exp(-dt * 12)); s.x = prev.x + (body.x - prev.x) * k + err.x; s.y = prev.y + (body.y - prev.y) * k + err.y; s.z = prev.z + (body.z - prev.z) * k + err.z; s.yaw = prev.yaw + wrap(body.yaw - prev.yaw) * k; s.pitch = input.pitch; s.sp = Math.hypot(body.vx, body.vz); s.vy = body.vy; s.act = body.act; s.gun = body.gun; s.flags = (body.ground ? F.GROUND : 0) | (body.flap ? F.FLAP : 0) | (body.run ? F.RUN : 0); }
-  if (debug?.cam) debug.cam(camera, tAll); else if (playing && (me >= 0 || dead)) playCamera(dt, states[dead ? dead.i : me]); else menuCamera();
-  flock.update(states, dt, camera.position, quality > 1 ? 4.2 : quality > 0 ? 2.8 : 1.6); sounds(dt); fx.tick(dt, tAll); roof.tick(dt); snd.listener(camera.position, camera.getWorldDirection(vD));
+  if (debug?.cam) debug.cam(camera, tAll); else if (playing && (me >= 0 || dead || out?.see.length)) playCamera(dt, states[out ? out.see[out.k % out.see.length] : dead ? dead.i : me]); else menuCamera();
+  flock.update(states, dt, camera.position, quality > 1 ? 4.2 : quality > 0 ? 2.8 : 1.35); sounds(dt); fx.tick(dt, tAll); roof.tick(dt); snd.listener(camera.position, camera.getWorldDirection(vD));
   if (playing) drawHud(dt); composer.render(dt); adapt(dt);
 }
 function sounds(dt) {
@@ -135,10 +154,15 @@ function sounds(dt) {
 function drawHud(dt) {
   const left = Math.max(0, endsAt - now), txt = `${(left / 60) | 0}:${String((left | 0) % 60).padStart(2, '0')}`; if ($('#time').textContent !== txt) $('#time').textContent = txt; if (noteT > 0 && (noteT -= dt) <= 0) $('#note').classList.remove('on'); if (tipT > 0 && (tipT -= dt) <= 0) $('#tip').textContent = '';
   const x = $('#cross'); x.classList.toggle('on', !!body && body.gun > 0.3); if (body) { x.classList.toggle('wait', body.reload > 0 || body.gun < 1); x.style.setProperty('--s', `${22 + 34 * Math.max(1 - body.gun, body.reload / RELOAD)}px`); const w = $('#wing'); w.classList.toggle('on', !body.ground || body.wing < WING - 0.2); w.firstElementChild.style.transform = `scaleX(${Math.max(0, body.wing / WING)})`; }
-  $('#board').hidden = !(input.k.has('Tab') || phase === 'break');
+  $('#board').hidden = !(input.k.has('Tab') || input.tb.has('board') || phase === 'break');
+  if (input.touch) { input.paint(input.gun || body?.gun > 0.5, !!out); input.friction = body?.gun > 0.5 ? stickiness() : 1; }
+}
+/** На сенсоре прицел чуть вязнет на любом голубе. Человека это не выдаёт: бот вязнет так же. */
+function stickiness() {
+  camera.getWorldDirection(vD); const c = camera.position; for (let i = 0; i < FLOCK; i++) { const s = states[i]; if (i === me || s.hide || s.flags & F.DEAD) continue; const x = s.x - c.x, y = s.y + 0.15 - c.y, z = s.z - c.z, d = Math.hypot(x, y, z); if (d > 0.8 && d < 14 && (x * vD.x + y * vD.y + z * vD.z) / d > Math.cos(Math.atan(0.2 / d))) return 0.42; } return 1;
 }
 function adapt(dt) { // если кадр не укладывается, снижаем разрешение, а не детали
-  if (document.hidden || debug) return; perf.n++; perf.t += dt; if (perf.t < 2.5) return; const avg = perf.t / perf.n; perf.n = perf.t = 0; const max = renderer.userMax ?? (renderer.userMax = perf.dpr); let d = perf.dpr; if (avg > 1 / 42) d = Math.max(0.6, d * 0.85); else if (avg < 1 / 57 && d < max) d = Math.min(max, d * 1.06); if (Math.abs(d - perf.dpr) > 0.01) { perf.dpr = d; renderer.setPixelRatio(d); composer.setSize(innerWidth, innerHeight); }
+  if (document.hidden || debug) return; perf.n++; perf.t += dt; if (perf.t < 2) return; const avg = perf.t / perf.n; perf.n = perf.t = 0; const max = renderer.userMax ?? (renderer.userMax = perf.dpr); let d = perf.dpr; if (avg > 1 / 42) d = Math.max(0.7, d * 0.85); else if (avg < 1 / 57 && d < max) d = Math.min(max, d * 1.06); if (Math.abs(d - perf.dpr) > 0.01) { perf.dpr = d; renderer.setPixelRatio(d); composer.setSize(innerWidth, innerHeight); }
 }
 if (innerHeight < 860 || coarse) $('#help').open = false;
 menu.hidden = false; showMenu(true); requestAnimationFrame((t) => { frame(t); setTimeout(() => { document.body.classList.remove('loading'); window.__ready = true; }, 60); });

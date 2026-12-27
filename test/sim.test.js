@@ -70,7 +70,7 @@ test('снимок не выдаёт, кто человек', () => {
   const a = room.join('A', (m) => { if (m instanceof ArrayBuffer) snap = m; }); room.join('B', () => {});
   for (let k = 0; k < 4; k++) room.update();
   const s = decodeSnap(snap);
-  assert.equal(s.n, FLOCK); assert.equal(s.self, a.bird); assert.equal(snap.byteLength, 11 + 58 + FLOCK * 13);
+  assert.equal(s.n, FLOCK); assert.equal(s.self, a.bird); assert.equal(snap.byteLength, 11 + 59 + FLOCK * 13);
   const q = quantize({ b: 3, mv: 1, my: 1.2, yaw: -2, pitch: 0.3 }); assert.ok(Math.abs(q.my - 1.2) < 1e-3);
 });
 
@@ -80,4 +80,51 @@ test('мусорный ввод не ломает комнату', () => {
   room.input(a, new ArrayBuffer(3)); const v = new DataView(new ArrayBuffer(18)); v.setUint32(1, 1); v.setFloat32(5, NaN); v.setUint8(9, 255); room.input(a, v.buffer);
   for (let k = 0; k < 60; k++) room.update();
   assert.ok(room.birds.every((b) => Number.isFinite(b.p.x)));
+});
+
+const koRoom = (n) => { const r = new Room('k', 11, 0, 'ko'), log = [], pl = []; for (let k = 0; k < n; k++) { log.push([]); pl.push(r.join('P' + k, (m) => log[k].push(m))); } return { r, log, pl }; };
+const kill = (r, by, who) => { // прямой выстрел в упор без помех
+  const a = r.birds[by.bird], v = r.birds[who.bird]; Object.assign(a.p, { x: 0, y: 0, z: 0.8, ground: 1 }); Object.assign(v.p, { x: 0, y: 0, z: 2.2, ground: 1 });
+  r.birds.forEach((q) => { if (q !== a && q !== v && Math.abs(q.p.x) < 1 && q.p.z > 0 && q.p.z < 4) q.p.x = 5; });
+  let yaw = 0, pitch = 0; for (let k = 0; k < 5; k++) { const o = aimLine(a.p, yaw, pitch); yaw = Math.atan2(-o.ox, 2.2 - o.oz); pitch = Math.atan2(0.15 - o.oy, Math.hypot(o.ox, 2.2 - o.oz)); }
+  by.view = r.tick; r.fire(by, a, { yaw, pitch });
+};
+
+test('нокаут: убитый выбывает, последний живой побеждает, затем все снова в игре', () => {
+  const { r, log, pl } = koRoom(3); assert.equal(r.players.size, 3);
+  for (let k = 0; k < 30; k++) r.update();
+  kill(r, pl[0], pl[1]); for (let k = 0; k < 100; k++) r.update();
+  assert.equal(pl[1].out, true); assert.equal(pl[1].bird, -1); assert.equal(r.phase, 'play');
+  assert.ok(log[1].some((m) => m.t === 'out' && m.see.length === 2)); assert.ok(!log[2].some((m) => m.t === 'out'), 'живым чужие тела не сообщаются');
+  assert.equal(decodeSnap(log[1].filter((m) => m instanceof ArrayBuffer).at(-1)).self, 255);
+  kill(r, pl[2], pl[0]); for (let k = 0; k < 12; k++) r.update();
+  assert.equal(r.phase, 'break'); assert.equal(pl[2].wins, 1); assert.equal(r.winner, pl[2].id);
+  for (let k = 0; k < 30 * 9; k++) r.update();
+  assert.equal(r.phase, 'play'); assert.ok(pl.every((p) => !p.out && p.bird >= 0)); assert.equal(pl[2].wins, 1);
+});
+
+test('нокаут: выстреливший не может сразу спрятать пистолет и улететь', () => {
+  const p = free(), i = emptyInput(); p.ko = 1; i.b = B.AIM | B.FIRE; while (!step(p, i));
+  i.b = B.JUMP; for (let k = 0; k < 45; k++) { step(p, i); assert.ok(p.gun > 0.95 && p.ground, 'тик ' + k); }
+  for (let k = 0; k < 20; k++) step(p, i); assert.ok(p.gun < 0.1);
+});
+
+test('нокаут: вошедший посреди раунда занимает место бота или ждёт', () => {
+  const a = new Room('k', 4, 5, 'ko'); a.join('A', () => {}); for (let k = 0; k < 600; k++) a.update();
+  if (a.phase === 'play') { const n = a.players.size, b = a.join('B', () => {}); assert.ok(!b.out || !a.alive().some((p) => p.ai)); assert.ok(a.players.size <= n + 1); }
+  const { r, pl } = koRoom(2); for (let k = 0; k < 500; k++) r.update(); const c = r.join('C', () => {});
+  assert.equal(c.out, true); r.leave(pl[0]); for (let k = 0; k < 10; k++) r.update(); assert.equal(r.phase, 'break');
+  for (let k = 0; k < 300; k++) r.update(); assert.equal(c.out, false);
+});
+
+test('нокаут с ботами-охотниками доигрывается сам много раундов', () => {
+  const r = new Room('k', 9, 5, 'ko'); let ends = 0, was = 'play'; r.join('A', () => {});
+  for (let k = 0; k < 30 * 600; k++) { r.update(); if (r.phase !== was) { was = r.phase; if (was === 'break') ends++; } assert.ok(r.players.size === 5); }
+  assert.ok(ends >= 2, 'раундов ' + ends);
+});
+
+test('нокаут не заканчивается, пока на крышу никто не зашёл', () => {
+  const r = new Room('k', 5, 6, 'ko'); for (let k = 0; k < 90; k++) r.update();
+  const a = r.join('A', () => {}); for (let k = 0; k < 30; k++) r.update();
+  assert.equal(r.phase, 'play'); assert.equal(a.out, false); assert.ok(a.bird >= 0);
 });

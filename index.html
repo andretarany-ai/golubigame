@@ -6,6 +6,9 @@
 <title>Свой среди голубей</title>
 <meta name="description" content="Сетевая игра: все голуби одинаковые, но некоторые из них люди. И у них пистолеты.">
 <meta name="theme-color" content="#14130f">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Голуби">
+<link rel="apple-touch-icon" href="./icon.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23716f73'/><circle cx='16' cy='16' r='11' fill='%23d9691f'/><circle cx='16' cy='16' r='5.5' fill='%230b0a0a'/></svg>">
 </head>
 <body class="loading">
@@ -14,13 +17,17 @@
 <div id="load"><p>Голуби слетаются</p><i><b></b></i></div>
 
 <main id="menu" hidden>
-  <h1>Свой среди<br>голубей</h1>
-  <p class="lead">На крыше 128 одинаковых птиц. Несколько из них — люди. Ведите себя как голубь, вычислите человека и выстрелите первым.</p>
+  <h1>Свой среди <br>голубей</h1>
+  <p class="lead">На крыше 128 одинаковых птиц, и несколько из них люди. Ведите себя как голубь, вычислите человека и выстрелите первым.</p>
   <form id="join">
-    <label>Имя <input id="name" maxlength="18" autocomplete="nickname" spellcheck="false"></label>
-    <label>Комната <input id="room" maxlength="24" placeholder="общая" autocomplete="off" spellcheck="false"></label>
-    <div class="row"><button class="go" id="play" type="submit">Играть</button><button type="button" id="solo">Против ботов</button></div>
+    <fieldset id="modes"><legend>Режим</legend>
+      <label><input type="radio" name="mode" value="score" checked><b>На очки</b><span>Убитый возвращается в другом голубе. Побеждает счёт за 5 минут</span></label>
+      <label><input type="radio" name="mode" value="ko"><b>Нокаут</b><span>Одна жизнь. После выстрела пистолет не спрятать, и вас видят все</span></label>
+    </fieldset>
+    <div class="row"><button class="go" id="play" type="submit">Играть</button><button type="button" id="invite">Позвать друзей</button><button type="button" id="solo">Без сети</button></div>
     <p id="msg" role="status"></p>
+    <label>Имя <input id="name" maxlength="18" autocomplete="nickname" spellcheck="false" enterkeyhint="done"></label>
+    <label>Комната <input id="room" maxlength="24" placeholder="общая" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></label>
   </form>
   <details open id="help"><summary>Управление</summary>
     <dl class="desk">
@@ -31,16 +38,18 @@
       <dt>ЛКМ</dt><dd>выстрел</dd>
       <dt>Tab</dt><dd>счёт</dd>
     </dl>
-    <p class="touch">Левый палец — идти, правый — смотреть. Кнопки справа внизу.</p>
+    <ul class="touch"><li>Ведите пальцем слева, чтобы идти. Дальше от центра — бег.</li><li>Ведите справа, чтобы смотреть. Можно вести и прямо с кнопки.</li><li>Лететь: нажать для прыжка, держать для полёта.</li><li>Достали пистолет — на месте «Лететь» появится «Огонь».</li></ul>
     <p class="rules">Человек: +3. Обычный голубь: −1. Клевать крошки три секунды: +1.</p>
+    <p class="rules">В нокауте очков нет: побеждает последний живой.</p>
   </details>
   <div class="opts">
-    <label>Графика <select id="q"><option value="0">низкая</option><option value="1">средняя</option><option value="2">высокая</option></select></label>
-    <label>Мышь <input id="sens" type="range" min="0.3" max="2.5" step="0.1"></label>
+    <label>Графика <select id="q"><option value="0">телефон</option><option value="1">средняя</option><option value="2">высокая</option></select></label>
+    <label>Обзор <input id="sens" type="range" min="0.3" max="2.5" step="0.1"></label>
     <label>Звук <input id="vol" type="range" min="0" max="1" step="0.05"></label>
   </div>
 </main>
 
+<div id="veil" hidden></div>
 <div id="hud" hidden>
   <div id="top"><span id="time"></span><span id="pts"></span><span id="who"></span></div>
   <ol id="feed" aria-live="polite"></ol>
@@ -48,10 +57,10 @@
   <div id="wing"><i></i></div>
   <p id="note" role="status"></p>
   <p id="tip"></p>
-  <table id="board" hidden><caption></caption><thead><tr><th>Кто</th><th>Очки</th><th>Люди</th><th>Мимо людей</th></tr></thead><tbody></tbody></table>
+  <table id="board" hidden><caption></caption><thead><tr><th>Кто</th><th id="h1">Очки</th><th>Сняли людей</th><th>Сняли птиц</th></tr></thead><tbody></tbody></table>
   <div id="touch" hidden>
     <div id="stick"><i></i></div>
-    <button data-b="jump">Лететь</button><button data-b="gun">Пистолет</button><button data-b="fire">Огонь</button><button data-b="peck">Клевать</button><button data-b="coo">Гур</button>
+    <button data-b="main">Лететь</button><button data-b="gun">Пистолет</button><button data-b="peck">Клевать</button><button data-b="coo">Гур</button><button data-b="sit">Сесть</button><button data-b="board">Счёт</button>
     <button data-b="menu" aria-label="Меню">Меню</button>
   </div>
 </div>

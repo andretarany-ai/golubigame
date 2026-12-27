@@ -1,6 +1,6 @@
 // Город вокруг: ближние дома с настоящими оконными блоками (инстансы), дальние — силуэты с окнами в шейдере.
 import * as THREE from 'three';
-import { pbr } from '../assets.js';
+import { pbr, LITE } from '../assets.js';
 import { Batch, bevelBox, mat4, instances, pbrMaterial, worldUV, rng, lathe } from './kit.js';
 
 const STREET = -22;
@@ -37,7 +37,7 @@ export async function buildCity(scene, quality, sunAz) {
       const n = Math.floor((len - 1.2) / step), a = Math.atan2(nx, nz);
       for (let k = 0; k < n; k++) for (let y = top - 2.1; y > Math.max(STREET + 2, -17); y -= fh) {
         const o = (k - (n - 1) / 2) * step, x = px + nz * o, z = pz - nx * o, m = mat4(x + nx * 0.03, y, z + nz * 0.03, 0, a, 0, 1.05, 1.0, 1);
-        fm.push(m); gm.push(m.clone().multiply(mat4(0, 0, 0.055))); const L = R() < 0.16 ? 0.5 + R() * 0.8 : 0; gc.push(new THREE.Color(L, R() < 0.6 ? R() * 0.8 : 0, R())); fc.push(new THREE.Color(c[0], c[1], c[2]));
+        if (!LITE.on || Math.hypot(cx, cz) < 34) { fm.push(m); fc.push(new THREE.Color(c[0], c[1], c[2])); } gm.push(m.clone().multiply(mat4(0, 0, 0.055))); const L = R() < 0.16 ? 0.5 + R() * 0.8 : 0; gc.push(new THREE.Color(L, R() < 0.6 ? R() * 0.8 : 0, R()));
         if (detail && R() < 0.12) acs.push(mat4(x + nx * 0.28, y - 0.58, z + nz * 0.28, 0, a, 0));
       }
     }
