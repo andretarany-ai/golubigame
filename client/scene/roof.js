@@ -207,7 +207,7 @@ export async function buildRoof(scene, quality) {
     src.traverse((o) => { if (!o.isMesh) return; let n = o, ok = !node; while (n && !ok) { if (n.name === node || (node instanceof RegExp && node.test(n.name))) ok = true; n = n.parent; } if (ok) { meshes.push(o); box3.expandByObject(o); } });
     if (!meshes.length) throw new Error(`нет узла ${node} в ${name}`);
     const cen = box3.getCenter(new THREE.Vector3()), sh = new THREE.Matrix4().makeTranslation(-cen.x, bottom ? -box3.min.y : -cen.y, wallZ ? -box3.min.z : -cen.z);
-    for (const o of meshes) { o.material.envMapIntensity = 1; const im = instances(root, o.geometry, o.material, mats.map((q) => q.clone().multiply(sh).multiply(o.matrixWorld))); im.frustumCulled = false; }
+    for (const o of meshes) { o.material.envMapIntensity = 1; if (o.material.transmission) Object.assign(o.material, { transmission: 0, transparent: true, opacity: 0.35, depthWrite: false }); /* преломление заставляет рисовать всю сцену дважды */ const im = instances(root, o.geometry, o.material, mats.map((q) => q.clone().multiply(sh).multiply(o.matrixWorld))); }
     return box3;
   };
   const groups = new Map(); for (const p of PROPS) { const k = p.m + '|' + (p.n || ''); (groups.get(k) || groups.set(k, []).get(k)).push(p); }

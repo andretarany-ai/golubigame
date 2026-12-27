@@ -23,6 +23,17 @@ const LITE_TONE = `vec3 CustomToneMapping( vec3 color ) {
   c += (1. - smoothstep(0., .45, l)) * vec3(-.004, .003, .009) + smoothstep(.42, 1., l) * vec3(.030, .010, -.026);
   return clamp(mix(c, c * c * (3. - 2. * c), .34), 0., 1.); }`;
 
+// Тени в два слоя: крыша запекается один раз, голуби рисуются каждый кадр. Второй источник света сам не светит, он только несёт карту.
+const TWO_SHADOWS = (s) => s.replace(/(#if \( NUM_DIR_LIGHTS > 0 \) && defined\( RE_Direct \)[\s\S]*?)(directionalLight = directionalLights\[ i \];)([\s\S]*?)(RE_Direct\( directLight[^;]*;)/, (_, a, b, c, d) => `${a}
+    #if UNROLLED_LOOP_INDEX == 0
+    ${b}${c}
+    #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
+    directionalLightShadow = directionalLightShadows[ 1 ];
+    directLight.color *= receiveShadow ? getShadow( directionalShadowMap[ 1 ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ 1 ] ) : 1.0;
+    #endif
+    ${d}
+    #endif`);
+
 export const PRESETS = [
   { name: 'Телефон', lite: true, dpr: 1.5, shadow: 1024, soft: THREE.PCFShadowMap },
   { name: 'Средняя', dpr: 1.25, shadow: 2048, ao: true, half: true, bloom: true, soft: THREE.PCFSoftShadowMap },
@@ -34,7 +45,7 @@ export async function createStage(canvas, quality) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !!Pq.lite, stencil: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, Pq.dpr)); renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = Pq.soft;
-  if (Pq.lite) { THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(/vec3 CustomToneMapping\( vec3 color \) \{ return color; \}/, LITE_TONE); renderer.toneMapping = THREE.CustomToneMapping; }
+  if (Pq.lite) { THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(/vec3 CustomToneMapping\( vec3 color \) \{ return color; \}/, LITE_TONE); THREE.ShaderChunk.lights_fragment_begin = TWO_SHADOWS(THREE.ShaderChunk.lights_fragment_begin); renderer.toneMapping = THREE.CustomToneMapping; }
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.03, 1400);
 
   // солнце ставим туда, где оно на самом небе
@@ -54,8 +65,13 @@ export async function createStage(canvas, quality) {
   renderer.toneMappingExposure = 1.28;
   if (Pq.lite) {
     const size = (w, h) => { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }; size(innerWidth, innerHeight); addEventListener('resize', () => size(innerWidth, innerHeight));
-    renderer.shadowMap.autoUpdate = false; let n = 0; const veil = document.querySelector('#veil'); veil.hidden = false;
-    return { renderer, scene, camera, sun, dir, sunAz: want, pain: (v) => veil.classList.toggle('hurt', v > 0), composer: { setSize: size, render() { renderer.shadowMap.needsUpdate = n++ % 2 === 0; renderer.render(scene, camera); } } }; // тени через кадр
+    const live = sun.clone(); live.color.set(0); live.shadow.mapSize.set(1024, 1024); scene.add(live, live.target); sun.shadow.mapSize.set(2048, 2048);
+    let still = null; const bake = (moving) => { // запечь тени неподвижного и больше к ним не возвращаться
+      if (!still) { still = []; moving.visible = false; scene.traverseVisible((o) => { if (o.isMesh && o.castShadow) still.push(o); }); }
+      moving.visible = false; for (const o of still) o.castShadow = true; sun.shadow.needsUpdate = true; renderer.render(scene, camera); sun.shadow.autoUpdate = false; for (const o of still) o.castShadow = false; moving.visible = true;
+    };
+    const veil = document.querySelector('#veil'); veil.hidden = false;
+    return { renderer, scene, camera, sun, dir, sunAz: want, pain: (v) => veil.classList.toggle('hurt', v > 0), bake, composer: { setSize: size, render() { renderer.render(scene, camera); } } };
   }
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType }); composer.addPass(new RenderPass(scene, camera));
   if (Pq.ao) { const ao = new N8AOPostPass(scene, camera, 1, 1); Object.assign(ao.configuration, { aoRadius: 0.32, distanceFalloff: 0.6, intensity: 2.6, halfRes: Pq.half, gammaCorrection: false, aoSamples: 16, denoiseSamples: 8, denoiseRadius: 12 }); ao.configuration.color = new THREE.Color(0.02, 0.03, 0.05); composer.addPass(ao); }

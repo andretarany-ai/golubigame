@@ -24,7 +24,7 @@ const rows = Math.ceil((poses.length * cams.length) / cols), w = W / cols, h = H
 for (const p of poses) {
   const [name, tt] = p.split('@'), st = { ...base, ...P[name] };
   flock.rigs[0] = new flock.rigs[0].constructor(1); Math.random = ((s) => () => ((s = (s * 16807) % 2147483647) / 2147483647))(77);
-  for (let t = 0; t < (tt ? +tt : t0); t += 1 / 60) flock.update([st], 1 / 60, cam.position, 99);
+  for (let t = 0; t < (tt ? +tt : t0); t += 1 / 60) flock.update([st], 1 / 60, cam, 99);
   for (const c of cams) {
     const v = CAM[c], x = (n % cols) * w, y = H - h - ((n / cols) | 0) * h, z = c === 'head' ? 1 : +(q.get('zoom') || 1);
     cam.position.set(v[0] * z, st.y + v[1] * (z * 0.6 + 0.4), v[2] * z); cam.aspect = w / h; cam.updateProjectionMatrix(); cam.lookAt(0, st.y + (c === 'head' ? 0.225 : 0.13), c === 'head' ? 0.09 : 0);

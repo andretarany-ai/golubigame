@@ -55,6 +55,8 @@ function depthMaterial(bones, rigid) {
   return m;
 }
 
+const FR = new THREE.Frustum(), PV = new THREE.Matrix4(), BALL = new THREE.Sphere(new THREE.Vector3(), 0.45);
+
 export class Flock {
   constructor(max, tex, pistol) {
     this.max = max; this.data = new Float32Array(FLOATS * max);
@@ -64,7 +66,7 @@ export class Flock {
     this.rigs = Array.from({ length: max }, (_, i) => new Rig(i + 1));
     const mat = pigeonMaterial(tex, this.bones), dep = depthMaterial(this.bones, false);
     this.lods = [0, 1, 2].map((l) => { const y = this.layer(buildPigeon(l), mat, dep); y.m.castShadow = false; return y; });
-    this.shadow(this.lods[2].g, dep);
+    this.shadow(buildPigeon(3), dep);
     const gm = pistol.material; gm.defines = { ...gm.defines, RIGID: '' };
     gm.onBeforeCompile = (sh) => patchVertex(sh, this.bones); gm.customProgramCacheKey = () => 'pg-gun';
     this.guns = this.layer(pistol.geometry, gm, depthMaterial(this.bones, true));
@@ -82,13 +84,18 @@ export class Flock {
     const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial()); m.frustumCulled = false; m.castShadow = true; m.customDepthMaterial = dep; this.cast = { row, n: 0 };
     m.onBeforeShadow = () => { g.instanceCount = this.cast.n; }; m.onAfterShadow = () => { g.instanceCount = 0; }; this.group.add(m);
   }
-  /** states: массив состояний (null — не рисовать), cam: позиция камеры */
-  update(states, dt, cam, lodDist = 3.2) {
-    const n = [0, 0, 0], L = this.lods, C = this.cast; let guns = 0; C.n = 0;
+  /** Показать всё, что обычно появляется позже: шейдеры и текстуры готовятся за экраном загрузки. */
+  warm() { for (const l of [...this.lods, this.guns]) { l.g.instanceCount = 1; l.m.visible = true; } this.cast.n = 1; }
+  /** states: массив состояний (null — не рисовать), camera: камера кадра; shadowDist: дальше неё тень голубя уже не различить */
+  update(states, dt, camera, lodDist = 3.2, shadowDist = 40) {
+    const cam = camera.position; camera.updateMatrixWorld(); FR.setFromProjectionMatrix(PV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const n = [0, 0, 0], L = this.lods, C = this.cast; let guns = 0; C.n = 0; this.turn = (this.turn | 0) + 1;
     for (let i = 0; i < states.length && i < this.max; i++) {
       const s = states[i]; if (!s || s.hide) continue;
-      this.rigs[i].update(s, dt, this.data, i * FLOATS);
-      const d = Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z), l = d > lodDist * 2.6 ? 2 : d > lodDist ? 1 : 0; C.row.array[C.n++] = i;
+      const d = Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z), seen = FR.intersectsSphere(BALL.set(BALL.center.set(s.x, s.y + 0.15, s.z), 0.45)), R = this.rigs[i]; R.wait = (R.wait || 0) + dt;
+      if (!seen && d >= shadowDist && (this.turn + i) % 4) continue; // дальних вне кадра считаем вчетверо реже
+      R.update(s, R.wait, this.data, i * FLOATS); R.wait = 0; const l = d > lodDist * 2.6 ? 2 : d > lodDist ? 1 : 0; if (d < shadowDist) C.row.array[C.n++] = i;
+      if (!seen) continue;
       L[l].row.array[n[l]++] = i; if (s.gun > 0.04) this.guns.row.array[guns++] = i;
     }
     C.row.needsUpdate = true;

@@ -29,16 +29,17 @@ const fx = new FX(scene, (x, z, y) => groundAt(x, z, y));
 
 // ---------- состояние ----------
 const states = Array.from({ length: FLOCK }, () => ({ x: 0, y: -40, z: 0, yaw: 0, pitch: 0, flags: 1, act: 0, gun: 0, sp: 0, vy: 0, hide: true, gen: -1, coo: 0, fl: 0 }));
-let snaps = [], clock = null, link = null, me = -1, body = null, prev = null, pending = [], seq = 0, acc = 0, err = new THREE.Vector3(), phase = 'play', endsAt = 0, dead = null, myId = 0, playing = false, blend = null, shake = 0, now = performance.now() / 1000, tAll = 0;
+let snaps = [], clock = null, clockTo = null, errY = 0, link = null, me = -1, body = null, prev = null, pending = [], seq = 0, acc = 0, err = new THREE.Vector3(), phase = 'play', endsAt = 0, dead = null, myId = 0, playing = false, blend = null, shake = 0, now = performance.now() / 1000, tAll = 0;
 const demo = new Room('demo', 20); for (let i = 0; i < 300; i++) demo.update(); let demoAcc = 0;
 
 function onSnap(buf) {
-  const s = decodeSnap(buf), t = performance.now() / 1000; const off = s.tick - t * TICK; clock = clock === null || Math.abs(off - clock) > 25 ? off : off > clock ? clock + (off - clock) * 0.2 : clock + (off - clock) * 0.02;
+  const s = decodeSnap(buf), t = performance.now() / 1000; const off = s.tick - t * TICK; if (clock === null || Math.abs(off - clockTo) > 25) clock = clockTo = off; else clockTo += (off - clockTo) * (off > clockTo ? 0.2 : 0.02);
   if (snaps.length && s.tick <= snaps.at(-1).tick) { if (snaps.at(-1).tick - s.tick < 300) return; snaps = []; } snaps.push(s); if (snaps.length > 40) snaps.shift();
   if (!playing || s.self === 255) return;
-  if (s.self !== me || !body || body.dead !== s.body.dead) { me = s.self; body = { ...s.body }; prev = { ...body }; pending = []; err.set(0, 0, 0); return; }
+  if (s.self !== me || !body || body.dead !== s.body.dead) { me = s.self; body = { ...s.body }; prev = { ...body }; pending = []; err.set(0, 0, 0); errY = 0; return; }
   // сверка с сервером: берём его состояние и заново проигрываем неподтверждённый ввод
-  const old = body; body = { ...s.body }; pending = pending.filter((p) => p.seq > s.ack); prev = { ...body }; for (const p of pending) { prev = { ...body }; step(body, p.i); }
+  const old = body; body = { ...s.body }; pending = pending.filter((p) => p.seq > s.ack); for (const p of pending) step(body, p.i);
+  prev = { ...prev, x: prev.x + body.x - old.x, y: prev.y + body.y - old.y, z: prev.z + body.z - old.z, yaw: prev.yaw + wrap(body.yaw - old.yaw) }; errY += wrap(old.yaw - body.yaw); // сдвигаем весь отрезок, чтобы картинка не дёрнулась
   const dx = old.x - body.x, dy = old.y - body.y, dz = old.z - body.z; if (dx * dx + dy * dy + dz * dz < 1) { err.x += dx; err.y += dy; err.z += dz; } else err.set(0, 0, 0);
 }
 function onMsg(m) {
@@ -121,9 +122,9 @@ const vP = new THREE.Vector3(), vQ = new THREE.Quaternion(), vD = new THREE.Vect
 function playCamera(dt, s) {
   const armed = body?.gun > 0.02; aimK += ((armed ? 1 : 0) - aimK) * (1 - Math.exp(-dt * 11)); camY = camY === null || Math.abs(camY - s.y) > 1.2 ? s.y : camY + (s.y - camY) * (1 - Math.exp(-dt * 16));
   const o = aimLine({ x: s.x, y: camY, z: s.z }, input.yaw, input.pitch), k = aimK, px = s.x + (o.ox - s.x) * k, pz = s.z + (o.oz - s.z) * k, py = o.oy - 0.05 * (1 - k);
-  const want = (coarse ? 1.2 : 1.05) + (0.5 - 1.05) * k, free = rayWorld(px, py, pz, -o.dx, -o.dy, -o.dz, want + 0.08) - 0.08; camDist += (Math.max(0.12, Math.min(want, free)) - camDist) * (free < camDist ? 1 : 1 - Math.exp(-dt * 7));
+  const want = (coarse ? 1.2 : 1.05) + (0.5 - 1.05) * k, free = rayWorld(px, py, pz, -o.dx, -o.dy, -o.dz, want + 0.08) - 0.08; camDist += (Math.max(0.12, Math.min(want, free)) - camDist) * (1 - Math.exp(-dt * (free < camDist ? 30 : 7)));
   vP.set(px - o.dx * camDist, py - o.dy * camDist, pz - o.dz * camDist); vP.y = Math.max(vP.y, groundAt(vP.x, vP.z, vP.y + 0.05) + 0.05); vD.set(px + o.dx * 5, py + o.dy * 5, pz + o.dz * 5); LOOK.lookAt(vP, vD, UP); vQ.setFromRotationMatrix(LOOK);
-  const fov = (camera.aspect < 1 ? 68 : 52) - 16 * k; input.zoom = 1 - 0.45 * k; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  const fov = (camera.aspect < 1 ? 68 : 52) - 16 * k; input.zoom = 1 - (input.touch ? 0.3 : 0.45) * k; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   if (blend && (blend.t += dt / 0.9) < 1) { const e = blend.t * blend.t * (3 - 2 * blend.t); camera.position.lerpVectors(blend.p, vP, e); camera.quaternion.slerpQuaternions(blend.q, vQ, e); } else { blend = null; camera.position.copy(vP); camera.quaternion.copy(vQ); }
   if (shake > 0.01) { camera.rotateX(shake * 0.016 * Math.sin(tAll * 71)); camera.rotateZ(shake * 0.010 * Math.sin(tAll * 57)); shake *= Math.exp(-dt * 9); }
 }
@@ -139,12 +140,12 @@ function simulate(dt) {
   }
 }
 function frame(ms) {
-  requestAnimationFrame(frame); const t = ms / 1000, dt = Math.min(0.1, Math.max(0.0001, t - (frame.last ?? t))); frame.last = t; now = performance.now() / 1000; tAll += dt;
+  requestAnimationFrame(frame); const t = ms / 1000, dt = Math.min(0.1, Math.max(0.0001, t - (frame.last ?? t))); frame.last = t; now = t; tAll += dt; if (clock !== null) clock += (clockTo - clock) * (1 - Math.exp(-dt * 6)); if (input.touch) { input.flow(dt); magnet(dt); }
   if (playing && link) { link.tick(dt); if (!link) return; if (out) { if (input.fire) { input.fire = 0; out.k++; camY = null; } acc = 0; } else simulate(dt); } else { demoAcc = Math.min(demoAcc + dt, 0.1); while (demoAcc >= DT) { demoAcc -= DT; demo.update(); if (demo.tick % 2 === 0) onSnap(encodeSnap(demo.tick, 0, 255, null, demo.birds)); } }
   if (clock !== null) interpolate(now * TICK + clock - 4);
-  if (playing && body && !body.dead && prev) { const k = acc / DT, s = states[me]; err.multiplyScalar(Math.exp(-dt * 12)); s.x = prev.x + (body.x - prev.x) * k + err.x; s.y = prev.y + (body.y - prev.y) * k + err.y; s.z = prev.z + (body.z - prev.z) * k + err.z; s.yaw = prev.yaw + wrap(body.yaw - prev.yaw) * k; s.pitch = input.pitch; s.sp = Math.hypot(body.vx, body.vz); s.vy = body.vy; s.act = body.act; s.gun = body.gun; s.flags = (body.ground ? F.GROUND : 0) | (body.flap ? F.FLAP : 0) | (body.run ? F.RUN : 0); }
+  if (playing && body && !body.dead && prev) { const k = acc / DT, s = states[me]; err.multiplyScalar(Math.exp(-dt * 12)); errY *= Math.exp(-dt * 12); s.x = prev.x + (body.x - prev.x) * k + err.x; s.y = prev.y + (body.y - prev.y) * k + err.y; s.z = prev.z + (body.z - prev.z) * k + err.z; s.yaw = prev.yaw + wrap(body.yaw - prev.yaw) * k + errY; s.pitch = input.pitch; s.sp = Math.hypot(body.vx, body.vz); s.vy = body.vy; s.act = body.act; s.gun = body.gun; s.flags = (body.ground ? F.GROUND : 0) | (body.flap ? F.FLAP : 0) | (body.run ? F.RUN : 0); }
   if (debug?.cam) debug.cam(camera, tAll); else if (playing && (me >= 0 || dead || out?.see.length)) playCamera(dt, states[out ? out.see[out.k % out.see.length] : dead ? dead.i : me]); else menuCamera();
-  flock.update(states, dt, camera.position, quality > 1 ? 4.2 : quality > 0 ? 2.8 : 1.35); sounds(dt); fx.tick(dt, tAll); roof.tick(dt); snd.listener(camera.position, camera.getWorldDirection(vD));
+  flock.update(states, dt, camera, quality > 1 ? 4.2 : quality > 0 ? 2.8 : 1.35, quality > 0 ? 40 : 9); sounds(dt); fx.tick(dt, tAll); roof.tick(dt); snd.listener(camera.position, camera.getWorldDirection(vD));
   if (playing) drawHud(dt); composer.render(dt); adapt(dt);
 }
 function sounds(dt) {
@@ -153,16 +154,39 @@ function sounds(dt) {
 }
 function drawHud(dt) {
   const left = Math.max(0, endsAt - now), txt = `${(left / 60) | 0}:${String((left | 0) % 60).padStart(2, '0')}`; if ($('#time').textContent !== txt) $('#time').textContent = txt; if (noteT > 0 && (noteT -= dt) <= 0) $('#note').classList.remove('on'); if (tipT > 0 && (tipT -= dt) <= 0) $('#tip').textContent = '';
-  const x = $('#cross'); x.classList.toggle('on', !!body && body.gun > 0.3); if (body) { x.classList.toggle('wait', body.reload > 0 || body.gun < 1); x.style.setProperty('--s', `${22 + 34 * Math.max(1 - body.gun, body.reload / RELOAD)}px`); const w = $('#wing'); w.classList.toggle('on', !body.ground || body.wing < WING - 0.2); w.firstElementChild.style.transform = `scaleX(${Math.max(0, body.wing / WING)})`; }
+  const x = $('#cross'); x.classList.toggle('on', !!body && body.gun > 0.3); if (body) { x.classList.toggle('wait', body.reload > 0 || body.gun < 1); const r = (0.65 + Math.max(1 - body.gun, body.reload / RELOAD)).toFixed(3); if (r !== x.r) x.style.setProperty('--k', (x.r = r)); const w = $('#wing'); w.classList.toggle('on', !body.ground || body.wing < WING - 0.2); w.firstElementChild.style.transform = `scaleX(${Math.max(0, body.wing / WING)})`; }
   $('#board').hidden = !(input.k.has('Tab') || input.tb.has('board') || phase === 'break');
-  if (input.touch) { input.paint(input.gun || body?.gun > 0.5, !!out); input.friction = body?.gun > 0.5 ? stickiness() : 1; }
+  if (input.touch) { input.paint(input.gun || body?.gun > 0.5, !!out); }
 }
-/** На сенсоре прицел чуть вязнет на любом голубе. Человека это не выдаёт: бот вязнет так же. */
-function stickiness() {
-  camera.getWorldDirection(vD); const c = camera.position; for (let i = 0; i < FLOCK; i++) { const s = states[i]; if (i === me || s.hide || s.flags & F.DEAD) continue; const x = s.x - c.x, y = s.y + 0.15 - c.y, z = s.z - c.z, d = Math.hypot(x, y, z); if (d > 0.8 && d < 14 && (x * vD.x + y * vD.y + z * vD.z) / d > Math.cos(Math.atan(0.2 / d))) return 0.42; } return 1;
+/** Прицел на сенсоре: берёт ближайшего к перекрестью голубя и ведёт его. Обзор при этом не замедляется, а палец в сторону сразу отпускает цель.
+ *  Цепляется за любую птицу одинаково, поэтому человека не выдаёт. */
+const lock = { i: -1, yaw: 0, pitch: 0 }, to = { yaw: 0, pitch: 0, d: 0, off: 0, r: 0 };
+function toward(i, o) {
+  const s = states[i], x = s.x - o.ox, y = s.y + 0.15 - o.oy, z = s.z - o.oz, d = Math.hypot(x, y, z); to.d = d; to.yaw = Math.atan2(x, z); to.pitch = Math.asin(y / d);
+  to.off = Math.hypot(wrap(to.yaw - input.yaw) * Math.cos(to.pitch), to.pitch - input.pitch); to.r = Math.atan(0.13 / d) + 0.04; return to;
 }
-function adapt(dt) { // если кадр не укладывается, снижаем разрешение, а не детали
-  if (document.hidden || debug) return; perf.n++; perf.t += dt; if (perf.t < 2) return; const avg = perf.t / perf.n; perf.n = perf.t = 0; const max = renderer.userMax ?? (renderer.userMax = perf.dpr); let d = perf.dpr; if (avg > 1 / 42) d = Math.max(0.7, d * 0.85); else if (avg < 1 / 57 && d < max) d = Math.min(max, d * 1.06); if (Math.abs(d - perf.dpr) > 0.01) { perf.dpr = d; renderer.setPixelRatio(d); composer.setSize(innerWidth, innerHeight); }
+function magnet(dt) {
+  if (!playing || !body || body.dead || body.gun < 0.3 || me < 0 || !menu.hidden) { lock.i = -1; return; }
+  const o = aimLine(states[me], input.yaw, input.pitch), ok = (i) => i !== me && !states[i].hide && !(states[i].flags & F.DEAD); let best = -1, score = 1;
+  for (let i = 0; i < FLOCK; i++) if (ok(i)) { toward(i, o); if (to.d < 0.5 || to.d > 15) continue; const q = (to.off / to.r) * (i === lock.i ? 0.6 : 1); if (q < score) { score = q; best = i; } }
+  if (best < 0) { lock.i = -1; return; }
+  toward(best, o); if (rayWorld(o.ox, o.oy, o.oz, Math.sin(to.yaw) * Math.cos(to.pitch), Math.sin(to.pitch), Math.cos(to.yaw) * Math.cos(to.pitch), to.d) < to.d - 0.2) { lock.i = -1; return; }
+  const ey = wrap(to.yaw - input.yaw), ep = to.pitch - input.pitch, away = input.dYaw * ey + input.dPitch * ep < 0;
+  if (lock.i === best) { const vy = wrap(to.yaw - lock.yaw), vp = to.pitch - lock.pitch; if (Math.abs(vy) + Math.abs(vp) < 0.2) { const k = away ? 0.5 : 0.9; input.yaw += vy * k; input.pitch += vp * k; } } // идём вместе с целью
+  if (!away) { const k = 1 - Math.exp(-dt * 6 * Math.min(1, 1.6 - to.off / to.r)); input.yaw += ey * k; input.pitch += ep * k; } // и мягко доводим до центра
+  lock.i = best; lock.yaw = to.yaw; lock.pitch = to.pitch;
 }
+function adapt(dt) { // если кадр не укладывается, снижаем разрешение, а не детали; смена размера сама стоит рывка, поэтому вверх — редко и не с пистолетом
+  if (document.hidden || debug) return; perf.n++; perf.t += dt; if (perf.t < 1.5) return; const avg = perf.t / perf.n; perf.n = perf.t = 0; const max = renderer.userMax ?? (renderer.userMax = perf.dpr); let d = perf.dpr;
+  if (avg > 1 / 50) { d = Math.max(0.7, d * (avg > 1 / 35 ? 0.75 : 0.88)); perf.good = 0; perf.fell = (perf.fell || 0) + 1; } else if (avg < 1 / 57) perf.good = (perf.good || 0) + 1; else perf.good = 0;
+  if (perf.good > 12 && d < max && (perf.fell || 0) < 4 && !(body?.gun > 0)) { d = Math.min(max, d * 1.12); perf.good = 0; }
+  if (Math.abs(d - perf.dpr) > 0.01) { perf.dpr = d; renderer.setPixelRatio(d); composer.setSize(innerWidth, innerHeight); }
+}
+/** Всё, что появится по ходу игры, рисуем один раз под экраном загрузки: иначе первый пистолет или выстрел стоит рывка. */
+function warmUp() {
+  camera.position.set(0, 1.2, 4); camera.lookAt(0, 0.8, 0); camera.updateMatrixWorld(); stage.bake?.(flock.group);
+  const undo = fx.warm(new THREE.Vector3(0, 1, 2)); flock.warm(); composer.render(0.016); undo();
+}
+warmUp(); canvas.addEventListener('webglcontextrestored', () => stage.bake?.(flock.group));
 if (innerHeight < 860 || coarse) $('#help').open = false;
 menu.hidden = false; showMenu(true); requestAnimationFrame((t) => { frame(t); setTimeout(() => { document.body.classList.remove('loading'); window.__ready = true; }, 60); });

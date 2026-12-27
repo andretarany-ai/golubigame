@@ -103,7 +103,7 @@ export async function online({ name, room, mode, on, status }) {
 
 /** Та же комната без сети. */
 export function offline({ name, mode, on }) {
-  const room = new Room('solo', undefined, 6, mode); for (let i = 0; i < 90; i++) room.update();
+  const room = new Room('solo', undefined, HUNTERS ?? 6, mode); for (let i = 0; i < 90; i++) room.update();
   let acc = 0; const pl = room.join(name, (m) => (m instanceof ArrayBuffer ? on.snap(m) : on.msg(m)));
   return { host: true, close() {}, send: (b) => room.input(pl, b), tick(dt) { acc = Math.min(acc + dt, 0.2); while (acc >= DT) { acc -= DT; room.update(); } } };
 }

@@ -24,6 +24,11 @@ export class FX {
     const n = LITE.on ? 90 : 240, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set([(Math.random() * 2 - 1) * 12, Math.random() * 5, (Math.random() * 2 - 1) * 8], i * 3); const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(a, 3));
     this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ map: soft((r) => (1 - r) ** 2), size: 0.016, transparent: true, depthWrite: false, opacity: 0.35, color: 0xffd9a8 })); scene.add(this.dust);
   }
+  /** Заранее показать дым, вспышку, крошки и перья перед камерой; возвращает уборку. */
+  warm(p) {
+    this.addPile({ id: -1, x: 0, z: 0 }); this.puff(p.x, p.y, p.z, 0, 0, 0, 0.1, 0.01, 0xffffff, 0.01); this.flash.position.copy(p); this.flash.visible = true;
+    return () => { this.delPile(-1); this.flash.visible = false; for (const s of this.pool) s.visible = false; };
+  }
   puff(x, y, z, vx, vy, vz, size, life, color, op) { const s = this.pool.find((q) => !q.visible) || this.pool[0]; s.visible = true; s.position.set(x, y, z); s.material.color.set(color); s.material.rotation = Math.random() * 6; s.userData = { vx, vy, vz, size, life, t: 0, op, r: Math.random() - 0.5 }; }
   feather(x, y, z, vx, vy, vz, life = 16) { const i = this.fi++ % this.N, f = this.f[i]; Object.assign(f, { on: true, x, y, z, vx, vy, vz, life, s: 0.014 + Math.random() ** 2 * 0.042, a: Math.random() * 6, sp: 2 + Math.random() * 3, ph: Math.random() * 6, moved: true }); const k = Math.random(), c = k < 0.2 ? 0.1 : k < 0.5 ? 0.72 : 0.36 + Math.random() * 0.16; this.fm.setColorAt(i, new THREE.Color(c, c * 1.02, c * 1.07)); this.fm.instanceColor.needsUpdate = true; }
   shot(mx, my, mz, dx, dy, dz) {
