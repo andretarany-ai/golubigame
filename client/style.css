@@ -53,3 +53,5 @@ input:not([type=range]), select { font-size: 16px; }
 @media (max-height: 480px) { #menu { width: min(600px, 74%); padding-top: 14px; padding-bottom: 14px; gap: 10px; } h1 { font-size: 40px; } h1 br, .lead { display: none; } }
 /* таблица и кнопки действий не спорят за место */
 @media (pointer: coarse) { #hud:has(#board:not([hidden])) :is(#note, #tip, #touch [data-b=main], #touch [data-b=gun], #touch [data-b=peck], #touch [data-b=coo], #touch [data-b=sit]) { visibility: hidden; } }
+/* узкий экран: подпись о людях — второй строкой, под кнопками ей места нет */
+@media (max-width: 620px) { #who { position: absolute; left: 0; top: 36px; white-space: nowrap; } }

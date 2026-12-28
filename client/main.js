@@ -6,7 +6,7 @@ import { buildRoof } from './scene/roof.js';
 import { buildCity } from './scene/city.js';
 import { FX } from './scene/fx.js';
 import { Flock, preparePistol } from './pigeon/flock.js';
-import { manager, model, pigeonTextures, useLite } from './assets.js';
+import { manager, model, pigeonTextures, useLite, upload } from './assets.js';
 import { online, offline } from './net.js';
 import { Input } from './input.js';
 import * as snd from './audio.js';
@@ -187,6 +187,6 @@ function warmUp() {
   camera.position.set(0, 1.2, 4); camera.lookAt(0, 0.8, 0); camera.updateMatrixWorld(); stage.bake?.(flock.group);
   const undo = fx.warm(new THREE.Vector3(0, 1, 2)); flock.warm(); composer.render(0.016); undo();
 }
-warmUp(); canvas.addEventListener('webglcontextrestored', () => stage.bake?.(flock.group));
+await upload(renderer, scene); warmUp(); canvas.addEventListener('webglcontextrestored', () => stage.bake?.(flock.group));
 if (innerHeight < 860 || coarse) $('#help').open = false;
 menu.hidden = false; showMenu(true); requestAnimationFrame((t) => { frame(t); setTimeout(() => { document.body.classList.remove('loading'); window.__ready = true; }, 60); });

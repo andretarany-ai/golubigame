@@ -13,7 +13,7 @@ const rod = (a, b, r, s = 8) => {
 
 /** Бесшовный фрактальный шум считаем один раз на процессоре: в шейдере это одна выборка вместо двадцати. */
 function noiseTexture(n = 512, period = 16) {
-  const out = new Uint16Array(n * n), r = rng(77), acc = new Float32Array(n * n); let amp = 0.5;
+  const r = rng(77), acc = new Float32Array(n * n); let amp = 0.5;
   for (let o = 0; o < 5; o++, amp *= 0.5) {
     const p = period << o, L = Float32Array.from({ length: p * p }, r);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -21,8 +21,9 @@ function noiseTexture(n = 512, period = 16) {
       acc[y * n + x] += amp * ((L[j * p + i] * (1 - fx) + L[j * p + i1] * fx) * (1 - fy) + (L[j1 * p + i] * (1 - fx) + L[j1 * p + i1] * fx) * fy);
     }
   }
-  for (let i = 0; i < acc.length; i++) out[i] = THREE.DataUtils.toHalfFloat(acc[i]);
-  const t = new THREE.DataTexture(out, n, n, THREE.RedFormat, THREE.HalfFloatType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+  const half = (a) => { const o = new Uint16Array(a.length); for (let i = 0; i < a.length; i++) o[i] = THREE.DataUtils.toHalfFloat(a[i]); return o; }, mips = [{ data: half(acc), width: n, height: n }];
+  for (let a = acc, w = n; w > 1; w >>= 1) { const q = w >> 1, b = new Float32Array(q * q); for (let y = 0; y < q; y++) for (let x = 0; x < q; x++) { const i = y * 2 * w + x * 2; b[y * q + x] = (a[i] + a[i + 1] + a[i + w] + a[i + w + 1]) / 4; } mips.push({ data: half(b), width: q, height: q }); a = b; }
+  const t = new THREE.DataTexture(mips[0].data, n, n, THREE.RedFormat, THREE.HalfFloatType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.mipmaps = mips; t.generateMipmaps = false; t.needsUpdate = true; return t;
 }
 function roofMaterial(bit, grav) {
   const nz = { value: noiseTexture() };
